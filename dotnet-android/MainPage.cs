@@ -129,7 +129,7 @@ public sealed class MainPage : ContentPage
             var report = $"{diagnosis.Headline}\n\nUkuran: {diagnosis.FileSize:N0} byte\nMagic: {(diagnosis.MagicPresent ? "valid" : "tidak ditemukan")}\nVersi: {diagnosis.Version}\nEntropy: {diagnosis.Entropy:F2}/8\nZero bytes: {diagnosis.ZeroRatio:P1}\n\n{diagnosis.Advice}";
             if (diagnosis.RecoveryBytes is not null)
             {
-                var save = await DisplayAlert("Metadata Doctor", report + $"\n\nMetode: {diagnosis.RecoveryMethod}. Simpan dan gunakan salinan pulihan?", "Gunakan hasil", "Batal");
+                var save = await DisplayAlertAsync("Metadata Doctor", report + $"\n\nMetode: {diagnosis.RecoveryMethod}. Simpan dan gunakan salinan pulihan?", "Gunakan hasil", "Batal");
                 if (!save) return;
                 var recoveredPath = Path.Combine(FileSystem.CacheDirectory, "recovered-metadata-" + Guid.NewGuid().ToString("N") + ".dat");
                 await File.WriteAllBytesAsync(recoveredPath, diagnosis.RecoveryBytes);
@@ -138,7 +138,7 @@ public sealed class MainPage : ContentPage
                 SetStatus("Metadata pulihan disimpan sebagai salinan dan dipilih sebagai input.");
                 return;
             }
-            await DisplayAlert("Metadata Doctor · " + diagnosis.Verdict, report, "OK");
+            await DisplayAlertAsync("Metadata Doctor · " + diagnosis.Verdict, report, "OK");
             SetStatus(diagnosis.Headline);
         }
         catch (Exception e) { SetStatus("Metadata Doctor: " + e.Message); }
@@ -153,7 +153,10 @@ public sealed class MainPage : ContentPage
             if (files.Count == 0) return;
             var paths = new List<string>();
             foreach (var file in files)
+            {
+                if (file is null) continue;
                 paths.Add(await CopyToCacheAsync(file, "input-" + Path.GetFileName(file.FileName)));
+            }
             var pair = await ArchiveInputResolver.ResolveManyAsync(paths, FileSystem.CacheDirectory);
             _binaryPath = pair.BinaryPath;
             _metadataPath = pair.MetadataPath;
@@ -233,7 +236,7 @@ public sealed class MainPage : ContentPage
                 metadata = Path.GetFileName(metadataPath)
             }, new JsonSerializerOptions { WriteIndented = true }));
             _lastOutput = output;
-            RefreshHistory();
+            await RefreshHistory();
             SetStatus("Selesai. Output disimpan di app storage; ekspor sebagai ZIP untuk memilih lokasi berbagi.");
         }
         catch (OperationCanceledException) { SetStatus("Dump cancelled. Partial output may remain in app storage."); }
