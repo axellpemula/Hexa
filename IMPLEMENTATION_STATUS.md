@@ -2,9 +2,9 @@
 
 **Identitas:** nama produk Hexa, Android package/application ID `com.hexa.dump`; konsep dan asset logo ada di `branding/brand-identity.md`.
 
-**Arah produk saat ini:** replatform ke MAUI/.NET Android supaya engine C# dan Mono.Cecil berada dalam satu runtime. UI Kotlin tetap dipertahankan sebagai referensi; perubahan MAUI masih parsial. Tidak ada APK rilis yang sudah divalidasi.
+**Arah produk saat ini (keputusan 2026-12-18):** kembali ke Kotlin sebagai codebase utama (`app/` + `core/`) — pertimbangan hybrid .NET/Kotlin ditimbang dan ditunda; user lebih paham di Kotlin. Varian MAUI (`dotnet-android/`) dan engine C# (`dotnet-engine/`) disimpan sebagai referensi yang dijeda; fitur DummyDll (Mono.Cecil) tidak dikerjakan untuk sementara. CI membangun satu APK debug signed dari sisi Kotlin. Tidak ada APK rilis yang sudah divalidasi di device.
 
-## Urutan parity yang diminta
+## Urutan parity yang diminta (DIJEDA — hanya berlaku bila migrasi MAUI dilanjutkan)
 
 1. **DummyDll:** integrasi engine/exporter tersedia dan engine dapat dibuild. Belum diuji terhadap sampel game atau dibuka dengan dnSpy/ILSpy.
 2. **Kontrol lanjutan:** Force IL2CPP version, ForceDump, dan NoRedirectedPointer tersedia di MAUI.
@@ -35,11 +35,20 @@
 
 ## Hasil build dan pengujian terkini
 
+**Kotlin (utama):**
+- CI hijau: run [50246575685](https://github.com/axellpemula/Hexa/actions/runs/50246575685) (ubuntu-24.04, JDK 21, AGP 9.4.1, Gradle 9.8.0) menjalankan `:core:test` lalu `:app:assembleDebug`, memverifikasi signature (`apksigner verify`) dan icon launcher + aktivitas (`aapt2 badging`), dan mengunggah satu artifact `hexa-android-debug` — total 3m13s, tanpa warning kode aplikasi. Satu error kompilasi diperbaiki agar lolos: cabang raw-pair di `DumpEngine.prepare` tidak melakukan `return` (bug nyata — pemilihan pasangan file mentah tidak akan berfungsi).
+- `gradlew` tadinya mode 100644 (tidak executable) — dikembalikan ke 100755 agar wrapper jalan di CI dan terminal.
+- Test `core` bergantung fixture memakai `assumeTrue` dan dilewati tanpa sample; test synthetic jalan penuh.
+- Icon launcher Kotlin diverifikasi utuh: adaptive icon `mipmap-anydpi-v26` → background `#171A18` + foreground mark lime + monochrome, semua resource ada dan masuk paket.
+
+**.NET (dijeda):**
 - `dotnet-engine/Il2CppDumper.Engine.csproj`: build berhasil dengan .NET SDK 10.0.405, 0 error dan 3 warning CA2022 yang sudah ada di parser NSO.
 - `dotnet-android-tests/ArchiveResolver.Tests.csproj`: lulus pada synthetic APK biasa, nested APK di bundle XAPK-like, split APK yang menyimpan executable/metadata terpisah, deteksi metadata rename berbasis header, serta klasifikasi Metadata Doctor untuk file terlalu kecil dan versi unsupported. Jalur recovery positif belum diuji dengan fixture metadata valid.
-- MAUI Android kini dibangun hijau di GitHub Actions: run [50241975542](https://github.com/axellpemula/Hexa/actions/runs/50241975542) (ubuntu-24.04, .NET 10, JDK 21, API 36) selesai dalam ~2 menit dan mengunggah artifact `hexa-android-debug` (≈57 MB). Perbaikan yang diperlukan agar lolos: nama aset ikon wajib lowercase+alphanumeric+underscore untuk Resizetizer (`hexa_base.svg`, `hexa_foreground.svg/png`), `CancelDump` mengembalikan `Task` untuk handler tombol, escape newline laporan Metadata Doctor, null-guard hasil `PickMultipleAsync` (item nullable di MAUI 10), dan `DisplayAlertAsync` menggantikan `DisplayAlert` yang obsolete.
-- Workspace agent ini tidak memiliki .NET SDK/Android SDK sehingga build lokal tidak mungkin; validasi build sepenuhnya lewat CI. Workflow menyimpan output publish ke `build.log` dan meneruskannya sebagai anotasi `::error` karena host log GitHub tidak selalu terjangkau dari lingkungan tertentu.
-- Tidak ada device/emulator: APK debug belum diuji runtime; seluruh klaim fitur MAUI (dump, Metadata Doctor, history, script bundling) masih menunggu validasi perangkat.
-- Sisa warning CI: 3× CA2022 pada parser NSO engine (pra-ada) dan deprecation notice untuk action berbasis Node 20 serta setup-java v4 (pihak ketiga, bukan kode aplikasi).
+- MAUI Android pernah dibangun hijau di GitHub Actions: run [50241975542](https://github.com/axellpemula/Hexa/actions/runs/50241975542) selesai dalam ~2 menit dengan artifact ≈57 MB, setelah perbaikan nama aset ikon untuk Resizetizer (`hexa_base.svg` dsb.), `CancelDump` mengembalikan `Task`, escape newline Metadata Doctor, null-guard `PickMultipleAsync`, dan `DisplayAlertAsync`. Workflow kini dialihkan ke Kotlin; riwayat build .NET tetap di git.
 
-Jangan mengartikan kelulusan smoke test arsip sebagai validasi seluruh alur dump. Metadata rename, XAPK/APKS/APKM nyata, OBB, pemilihan ABI pada paket multi-arsitektur, dan resolver end-to-end pada Android masih perlu diuji.
+**Umum:**
+- Workspace agent ini tidak memiliki JDK/.NET SDK/Android SDK sehingga build lokal tidak mungkin; validasi build sepenuhnya lewat CI. Workflow menyimpan output ke `build.log` dan meneruskannya sebagai anotasi `::error` karena host log GitHub tidak selalu terjangkau dari lingkungan tertentu.
+- Tidak ada device/emulator: APK debug belum diuji runtime; seluruh klaim fitur (dump, Metadata Doctor, class browser, diff, history) masih menunggu validasi perangkat.
+- Sisa warning CI Kotlin: hanya deprecation notice action pihak ketiga (Node 20 / setup-java v4), bukan kode aplikasi.
+
+Jangan mengartikan kelulusan test synthetic sebagai validasi seluruh alur dump. Metadata rename, XAPK/APKS/APKM nyata, OBB, pemilihan ABI pada paket multi-arsitektur, dan resolver end-to-end pada Android masih perlu diuji.
