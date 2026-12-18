@@ -385,8 +385,8 @@ internal class CliBuilder {
             }
         }
         md.zeros(tablesPad)
-        check(md.size == blobOffset) { "metadata size mismatch: ${md.size} != $blobOffset" }
         md.raw(stringsBytes); md.raw(usBytes); md.raw(guidBytes); md.raw(blobBytes)
+        check(md.size == metadataSize) { "metadata size mismatch: ${md.size} != $metadataSize" }
         val metadata = md.toByteArray()
 
         // ---- .text: CLI header + metadata + method bodies ----
