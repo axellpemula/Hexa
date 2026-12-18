@@ -51,13 +51,32 @@ jobs:
         run: dotnet run --project dotnet-android-tests/ArchiveResolver.Tests.csproj --configuration Release
 
       - name: Build Android APK
-        run: >-
-          dotnet publish dotnet-android/Dumper.Mobile.csproj
-          --configuration Debug
-          --framework net10.0-android
-          -p:AndroidSdkDirectory="$ANDROID_SDK_ROOT"
-          -p:JavaSdkDirectory="$JAVA_HOME"
-          -p:AndroidPackageFormat=apk
+        run: |
+          set -o pipefail
+          dotnet publish dotnet-android/Dumper.Mobile.csproj \
+            --configuration Debug \
+            --framework net10.0-android \
+            -p:AndroidSdkDirectory="$ANDROID_SDK_ROOT" \
+            -p:JavaSdkDirectory="$JAVA_HOME" \
+            -p:AndroidPackageFormat=apk \
+            2>&1 | tee build.log
+
+      # Run logs are fetched from a host some environments cannot reach;
+      # surface the actual MSBuild errors as annotations instead.
+      - name: Surface build errors
+        if: failure()
+        run: |
+          if [ -f build.log ]; then
+            if grep -qE ": error " build.log; then
+              grep -E ": error " build.log | sed 's/^ *//' | awk '!seen[$0]++' | head -10 | while IFS= read -r line; do
+                echo "::error::$line"
+              done
+            else
+              tail -n 8 build.log | while IFS= read -r line; do
+                echo "::error::$line"
+              done
+            fi
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
