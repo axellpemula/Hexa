@@ -3,8 +3,10 @@ package dev.il2cpp.dumper.core.outputs.dummydll
 /**
  * Minimal ECMA-335 assembly writer — enough to emit .dll files that dnSpy / ILSpy
  * open without complaint: a PE32 container with a #~ metadata root holding the
- * Module, TypeRef, TypeDef, Field, MethodDef, Param, Assembly, AssemblyRef and
- * NestedClass tables plus #Strings / #Blob / #GUID / #US heaps.
+ * Module, TypeRef, TypeDef, Field, MethodDef, Param, InterfaceImpl, MemberRef,
+ * Constant, CustomAttribute, PropertyMap, Property, MethodSemantics, Assembly,
+ * AssemblyRef, NestedClass, GenericParameter and GenericParameterConstraint
+ * tables plus #Strings / #Blob / #GUID / #US heaps.
  *
  * Row layouts were verified byte-for-byte against the reference file
  * dotnet-engine/Libraries/Il2CppDummyDll.dll (Cecil-written, opens in dnSpy).
@@ -21,6 +23,84 @@ internal fun compressedInt(value: Int): ByteArray = when {
         (value shr 8).toByte(),
         value.toByte(),
     )
+}
+
+/**
+ * SerString: compressed length prefix + UTF-8 (null string = single 0xFF byte).
+ * Used by custom attribute blobs (ECMA-335 II.23.3).
+ */
+internal fun serString(value: String?): ByteArray {
+    if (value == null) return byteArrayOf(0xFF)
+    val utf8 = value.toByteArray(Charsets.UTF_8)
+    return compressedInt(utf8.size) + utf8
+}
+
+/**
+ * Encodes a constant / custom-attribute primitive [value] for element type
+ * [elemType] (little-endian, strings as UTF-16LE per II.22.9). Returns null
+ * when the value cannot be represented.
+ */
+internal fun primitiveValueBytes(elemType: Int, value: Any?): ByteArray? = when (elemType) {
+    0x02 -> byteArrayOf(when (value) {
+        is Boolean -> if (value) 1 else 0
+        is Number -> if (value.toInt() != 0) 1 else 0
+        else -> return null
+    })
+    0x03 -> { // char: UTF-16 code unit
+        val code = when (value) {
+            is Char -> value.code
+            is Number -> value.toInt()
+            else -> return null
+        }
+        byteArrayOf((code and 0xFF).toByte(), ((code shr 8) and 0xFF).toByte())
+    }
+    0x04, 0x05 -> { // i1 / u1
+        val v = (value as? Number)?.toInt() ?: return null
+        byteArrayOf(v.toByte())
+    }
+    0x06, 0x07 -> { // i2 / u2
+        val v = (value as? Number)?.toInt() ?: return null
+        byteArrayOf(v.toByte(), (v shr 8).toByte())
+    }
+    0x08, 0x09 -> { // i4 / u4
+        val v = (value as? Number)?.toInt() ?: return null
+        byteArrayOf(v.toByte(), (v shr 8).toByte(), (v shr 16).toByte(), (v shr 24).toByte())
+    }
+    0x0a, 0x0b -> { // i8 / u8
+        val v = when (value) {
+            is ULong -> value.toLong()
+            is Number -> value.toLong()
+            else -> return null
+        }
+        byteArrayOf(
+            v.toByte(), (v shr 8).toByte(), (v shr 16).toByte(), (v shr 24).toByte(),
+            (v shr 32).toByte(), (v shr 40).toByte(), (v shr 48).toByte(), (v shr 56).toByte(),
+        )
+    }
+    0x0c -> { // r4
+        val v = (value as? Float) ?: return null
+        val bits = java.lang.Float.floatToIntBits(v)
+        byteArrayOf(bits.toByte(), (bits shr 8).toByte(), (bits shr 16).toByte(), (bits shr 24).toByte())
+    }
+    0x0d -> { // r8
+        val v = (value as? Double) ?: return null
+        val bits = java.lang.Double.doubleToRawLongBits(v)
+        byteArrayOf(
+            bits.toByte(), (bits shr 8).toByte(), (bits shr 16).toByte(), (bits shr 24).toByte(),
+            (bits shr 32).toByte(), (bits shr 40).toByte(), (bits shr 48).toByte(), (bits shr 56).toByte(),
+        )
+    }
+    0x0e -> { // string constant: UTF-16LE, no prefix (II.22.9)
+        val s = value as? String ?: return null
+        val out = ByteArray(s.length * 2)
+        for (i in s.indices) {
+            val c = s[i].code
+            out[i * 2] = c.toByte()
+            out[i * 2 + 1] = (c shr 8).toByte()
+        }
+        out
+    }
+    else -> null
 }
 
 internal class ByteBuf {
@@ -166,6 +246,16 @@ internal class CliBuilder {
         val flags: Int, val tokenIndex: Int, val nameIndex: Int, val cultureIndex: Int,
     )
 
+    private class InterfaceImplRow(val classRid: Int, val interfaceCoded: Int)
+    private class ConstantRow(val type: Int, val parentCoded: Int, val valueIndex: Int)
+    private class CustomAttributeRow(val parentCoded: Int, val typeCoded: Int, val valueIndex: Int)
+    private class PropertyMapRow(val parentRid: Int, val propertyListRid: Int)
+    private class PropertyRow(val flags: Int, val nameIndex: Int, val typeIndex: Int)
+    private class MethodSemanticsRow(val semantics: Int, val methodRid: Int, val associationCoded: Int)
+    private class GenericParameterRow(val number: Int, val flags: Int, val ownerCoded: Int, val nameIndex: Int)
+    private class GenericParameterConstraintRow(val genericParameterRid: Int, val constraintCoded: Int)
+    private class MemberRefRow(val nameIndex: Int, val classCoded: Int, val signatureIndex: Int)
+
     private var moduleRow: ModuleRow? = null
     private val typeRefRows = ArrayList<TypeRefRow>()
     private val typeDefRows = ArrayList<TypeDefRow>()
@@ -175,6 +265,15 @@ internal class CliBuilder {
     private val nestedRows = ArrayList<Pair<Int, Int>>()
     private val assemblyRows = ArrayList<AssemblyRow>()
     private val assemblyRefRows = ArrayList<AssemblyRefRow>()
+    private val interfaceImplRows = ArrayList<InterfaceImplRow>()
+    private val memberRefRows = ArrayList<MemberRefRow>()
+    private val constantRows = ArrayList<ConstantRow>()
+    private val customAttributeRows = ArrayList<CustomAttributeRow>()
+    private val propertyMapRows = ArrayList<PropertyMapRow>()
+    private val propertyRows = ArrayList<PropertyRow>()
+    private val methodSemanticsRows = ArrayList<MethodSemanticsRow>()
+    private val genericParameterRows = ArrayList<GenericParameterRow>()
+    private val genericParameterConstraintRows = ArrayList<GenericParameterConstraintRow>()
 
     fun module(name: String): Int {
         moduleRow = ModuleRow(strings.add(name), guid.add(ByteArray(16) { (it + 1).toByte() }))
@@ -217,6 +316,52 @@ internal class CliBuilder {
         nestedRows.add(nested to enclosing)
     }
 
+    /** [interfaceCoded] is a TypeDefOrRef coded index. */
+    fun interfaceImpl(classRid: Int, interfaceCoded: Int) {
+        interfaceImplRows.add(InterfaceImplRow(classRid, interfaceCoded))
+    }
+
+    /** [parentCoded] is a HasConstant coded index (Field / Param / Property). */
+    fun constant(type: Int, parentCoded: Int, value: ByteArray): Int {
+        constantRows.add(ConstantRow(type, parentCoded, blob.add(value)))
+        return constantRows.size
+    }
+
+    /** [parentCoded] is a HasCustomAttribute, [typeCoded] a CustomAttributeType coded index. */
+    fun customAttribute(parentCoded: Int, typeCoded: Int, value: ByteArray) {
+        customAttributeRows.add(CustomAttributeRow(parentCoded, typeCoded, blob.add(value)))
+    }
+
+    fun propertyMap(parentRid: Int, propertyListRid: Int) {
+        propertyMapRows.add(PropertyMapRow(parentRid, propertyListRid))
+    }
+
+    fun property(flags: Int, name: String, signature: ByteArray): Int {
+        propertyRows.add(PropertyRow(flags, strings.add(name), blob.add(signature)))
+        return propertyRows.size
+    }
+
+    /** [associationCoded] is a HasSemantics coded index (MethodDef / Property). */
+    fun methodSemantics(semantics: Int, methodRid: Int, associationCoded: Int) {
+        methodSemanticsRows.add(MethodSemanticsRow(semantics, methodRid, associationCoded))
+    }
+
+    /** [ownerCoded] is a TypeOrMethodDef coded index (TypeDef / MethodDef). */
+    fun genericParameter(number: Int, flags: Int, ownerCoded: Int, name: String): Int {
+        genericParameterRows.add(GenericParameterRow(number, flags, ownerCoded, strings.add(name)))
+        return genericParameterRows.size
+    }
+
+    fun genericParameterConstraint(genericParameterRid: Int, constraintCoded: Int) {
+        genericParameterConstraintRows.add(GenericParameterConstraintRow(genericParameterRid, constraintCoded))
+    }
+
+    /** [classCoded] is a MemberRefParent coded index (TypeDef / TypeRef). */
+    fun memberRef(name: String, classCoded: Int, signature: ByteArray): Int {
+        memberRefRows.add(MemberRefRow(strings.add(name), classCoded, blob.add(signature)))
+        return memberRefRows.size
+    }
+
     fun assembly(
         hashAlg: Int, major: Int, minor: Int, build: Int, revision: Int,
         flags: Int, name: String, culture: String,
@@ -255,8 +400,9 @@ internal class CliBuilder {
 
         val heapSizes = 0x07 // every heap reference is 4 bytes wide
         fun rowIx(count: Int): Int = if (count > 0xFFFF) 4 else 2
-        fun codedIx(vararg counts: Int): Int =
-            if (counts.maxOrNull()!! >= (1 shl 14)) 4 else 2
+        fun codedIxTag(tagBits: Int, vararg counts: Int): Int =
+            if (counts.maxOrNull()!! >= (1 shl (16 - tagBits))) 4 else 2
+        fun codedIx(vararg counts: Int): Int = codedIxTag(2, *counts)
 
         val typeDefIx = rowIx(typeDefRows.size)
         val fieldIx = rowIx(fieldRows.size)
@@ -264,6 +410,17 @@ internal class CliBuilder {
         val paramIx = rowIx(paramRows.size)
         val typeDefOrRefIx = codedIx(typeDefRows.size, typeRefRows.size, 0)
         val resolutionScopeIx = codedIx(1, 0, assemblyRefRows.size, typeRefRows.size)
+        val hasConstantIx = codedIx(fieldRows.size, paramRows.size, propertyRows.size)
+        val hasSemanticsIx = codedIx(methodRows.size, propertyRows.size, 0)
+        val typeOrMethodDefIx = codedIxTag(1, typeDefRows.size, methodRows.size)
+        val hasCustomAttributeIx = codedIxTag(
+            5, methodRows.size, fieldRows.size, typeRefRows.size, typeDefRows.size, paramRows.size,
+            memberRefRows.size, propertyRows.size, assemblyRows.size, assemblyRefRows.size, 1,
+        )
+        val customAttributeTypeIx = codedIxTag(3, methodRows.size, memberRefRows.size)
+        val memberRefParentIx = codedIxTag(3, typeDefRows.size, typeRefRows.size)
+        val propertyIx = rowIx(propertyRows.size)
+        val genericParameterIx = rowIx(genericParameterRows.size)
 
         // Table sizes (bytes per row).
         fun tableSize(id: Int): Int = when (id) {
@@ -273,15 +430,27 @@ internal class CliBuilder {
             4 -> 2 + 4 + 4                               // Field
             6 -> 4 + 2 + 2 + 4 + 4 + paramIx             // MethodDef
             8 -> 2 + 2 + 4                               // Param
+            9 -> typeDefIx + typeDefOrRefIx              // InterfaceImpl
+            10 -> 4 + memberRefParentIx + 4              // MemberRef
+            11 -> 2 + hasConstantIx + 4                  // Constant (type + pad + parent + blob)
+            12 -> hasCustomAttributeIx + customAttributeTypeIx + 4  // CustomAttribute
+            21 -> typeDefIx + propertyIx                 // PropertyMap
+            23 -> 2 + 4 + 4                              // Property
+            24 -> 2 + methodIx + hasSemanticsIx          // MethodSemantics
             32 -> 4 + 8 + 4 + 4 + 4 + 4                  // Assembly
             35 -> 8 + 4 + 4 + 4 + 4 + 4                  // AssemblyRef
             41 -> typeDefIx + typeDefIx                  // NestedClass
+            42 -> 2 + 2 + typeOrMethodDefIx + 4          // GenericParameter
+            44 -> genericParameterIx + typeDefOrRefIx    // GenericParameterConstraint
             else -> error("unsupported table $id")
         }
-        val tableIds = intArrayOf(0, 1, 2, 4, 6, 8, 32, 35, 41)
+        val tableIds = intArrayOf(0, 1, 2, 4, 6, 8, 9, 10, 11, 12, 21, 23, 24, 32, 35, 41, 42, 44)
         val rowCounts = intArrayOf(
             1, typeRefRows.size, typeDefRows.size, fieldRows.size, methodRows.size,
-            paramRows.size, assemblyRows.size, assemblyRefRows.size, nestedRows.size,
+            paramRows.size, interfaceImplRows.size, memberRefRows.size, constantRows.size,
+            customAttributeRows.size, propertyMapRows.size, propertyRows.size,
+            methodSemanticsRows.size, assemblyRows.size, assemblyRefRows.size,
+            nestedRows.size, genericParameterRows.size, genericParameterConstraintRows.size,
         )
         // Module / Assembly rows are always present; skip the rest when empty.
         val presentIds = tableIds.filterIndexed { i, _ -> rowCounts[i] > 0 }
@@ -381,6 +550,46 @@ internal class CliBuilder {
                 41 -> for ((nested, enclosing) in nestedRows) {
                     if (typeDefIx == 4) { md.u32(nested); md.u32(enclosing) }
                     else { md.u16(nested); md.u16(enclosing) }
+                }
+                9 -> for (r in interfaceImplRows) {
+                    if (typeDefIx == 4) md.u32(r.classRid) else md.u16(r.classRid)
+                    if (typeDefOrRefIx == 4) md.u32(r.interfaceCoded) else md.u16(r.interfaceCoded)
+                }
+                10 -> for (r in memberRefRows) {
+                    md.u32(r.nameIndex)
+                    if (memberRefParentIx == 4) md.u32(r.classCoded) else md.u16(r.classCoded)
+                    md.u32(r.signatureIndex)
+                }
+                11 -> for (r in constantRows) {
+                    md.u8(r.type); md.u8(0)
+                    if (hasConstantIx == 4) md.u32(r.parentCoded) else md.u16(r.parentCoded)
+                    md.u32(r.valueIndex)
+                }
+                12 -> for (r in customAttributeRows) {
+                    if (hasCustomAttributeIx == 4) md.u32(r.parentCoded) else md.u16(r.parentCoded)
+                    if (customAttributeTypeIx == 4) md.u32(r.typeCoded) else md.u16(r.typeCoded)
+                    md.u32(r.valueIndex)
+                }
+                21 -> for (r in propertyMapRows) {
+                    if (typeDefIx == 4) md.u32(r.parentRid) else md.u16(r.parentRid)
+                    if (propertyIx == 4) md.u32(r.propertyListRid) else md.u16(r.propertyListRid)
+                }
+                23 -> for (r in propertyRows) {
+                    md.u16(r.flags); md.u32(r.nameIndex); md.u32(r.typeIndex)
+                }
+                24 -> for (r in methodSemanticsRows) {
+                    md.u16(r.semantics)
+                    if (methodIx == 4) md.u32(r.methodRid) else md.u16(r.methodRid)
+                    if (hasSemanticsIx == 4) md.u32(r.associationCoded) else md.u16(r.associationCoded)
+                }
+                42 -> for (r in genericParameterRows) {
+                    md.u16(r.number); md.u16(r.flags)
+                    if (typeOrMethodDefIx == 4) md.u32(r.ownerCoded) else md.u16(r.ownerCoded)
+                    md.u32(r.nameIndex)
+                }
+                44 -> for (r in genericParameterConstraintRows) {
+                    if (genericParameterIx == 4) md.u32(r.genericParameterRid) else md.u16(r.genericParameterRid)
+                    if (typeDefOrRefIx == 4) md.u32(r.constraintCoded) else md.u16(r.constraintCoded)
                 }
             }
         }

@@ -47,6 +47,18 @@ class DummyDllWriterTest {
         inner.methodList = b.methodCount() + 1 // empty range -> one past the last method
         b.nestedClass(3, 2)
 
+        // phase2: interface, property + accessor, constant, generic param,
+        // custom attribute and an external ctor member ref
+        b.interfaceImpl(2, (baseRef shl 2) or 1)
+        b.propertyMap(2, 1)
+        b.property(0x06, "Value", byteArrayOf(0x20, 0x00, 0x08))
+        b.methodSemantics(0x0001, 1, (1 shl 2) or 1)
+        b.constant(0x08, (1 shl 2) or 0, byteArrayOf(42, 0, 0, 0))
+        b.genericParameter(0, 0, (2 shl 1) or 0, "T")
+        b.genericParameterConstraint(1, (baseRef shl 2) or 1)
+        b.customAttribute((2 shl 5) or 3, (1 shl 3) or 2, byteArrayOf(0x01, 0x00, 0x00, 0x00))
+        b.memberRef("Ctor", (baseRef shl 3) or 1, byteArrayOf(0x20, 0x00, 0x01))
+
         return b.finish("Test.dll")
     }
 
@@ -138,7 +150,9 @@ class DummyDllWriterTest {
         }
 
         fun rowIx(count: Int): Int = if (count > 0xFFFF) 4 else 2
-        fun codedIx(vararg counts: Int): Int = if (counts.max() >= (1 shl 14)) 4 else 2
+        fun codedIxTag(bits: Int, vararg counts: Int): Int =
+            if (counts.max() >= (1 shl (16 - bits))) 4 else 2
+        fun codedIx(vararg counts: Int): Int = codedIxTag(2, *counts)
 
         private fun tableSize(id: Int): Int {
             val ss = if (heapSizes and 1 != 0) 4 else 2
@@ -150,9 +164,21 @@ class DummyDllWriterTest {
                 4 -> 2 + ss + bs
                 6 -> 4 + 2 + 2 + ss + bs + rowIx(rowCounts[8])
                 8 -> 2 + 2 + ss
+                9 -> rowIx(rowCounts[2]) + codedIx(rowCounts[1], rowCounts[2], 0)
+                10 -> ss + codedIxTag(3, rowCounts[2], rowCounts[1]) + bs
+                11 -> 2 + codedIx(rowCounts[4], rowCounts[8], rowCounts[23]) + bs
+                12 -> codedIxTag(
+                    5, rowCounts[6], rowCounts[4], rowCounts[1], rowCounts[2], rowCounts[8],
+                    rowCounts[10], rowCounts[23], rowCounts[32], rowCounts[35], 1,
+                ) + codedIxTag(3, rowCounts[6], rowCounts[10]) + bs
+                21 -> rowIx(rowCounts[2]) + rowIx(rowCounts[23])
+                23 -> 2 + ss + bs
+                24 -> 2 + rowIx(rowCounts[6]) + codedIx(rowCounts[6], rowCounts[23], 0)
                 32 -> 4 + 8 + 4 + bs + ss + ss
                 35 -> 8 + 4 + bs + ss + ss + bs
                 41 -> rowIx(rowCounts[2]) + rowIx(rowCounts[2])
+                42 -> 2 + 2 + codedIxTag(1, rowCounts[2], rowCounts[6]) + ss
+                44 -> rowIx(rowCounts[42]) + codedIx(rowCounts[1], rowCounts[2], 0)
                 else -> error("unexpected table $id")
             }
         }
@@ -320,6 +346,78 @@ class DummyDllWriterTest {
         assertEquals(0, r.rowU16(35, 1, 2))
         assertEquals("Other", r.s(r.rowRef(35, 1, 12 + bsz, w)))
         assertEquals(0, r.rowRef(35, 1, 12 + bsz + w, w))
+    }
+
+    @Test
+    fun phaseTwoTablesDecode() {
+        val r = Reader(buildSample())
+        val w = ss(r)
+        val bsz = bs(r)
+        assertEquals(1, r.rowCounts[9])   // InterfaceImpl
+        assertEquals(1, r.rowCounts[10])  // MemberRef
+        assertEquals(1, r.rowCounts[11])  // Constant
+        assertEquals(1, r.rowCounts[12])  // CustomAttribute
+        assertEquals(1, r.rowCounts[21])  // PropertyMap
+        assertEquals(1, r.rowCounts[23])  // Property
+        assertEquals(1, r.rowCounts[24])  // MethodSemantics
+        assertEquals(1, r.rowCounts[42])  // GenericParameter
+        assertEquals(1, r.rowCounts[44])  // GenericParameterConstraint
+
+        val nix = r.rowIx(r.rowCounts[2])
+        val tdr = r.codedIx(r.rowCounts[1], r.rowCounts[2], 0)
+
+        // InterfaceImpl: class = TypeDef2, interface = TypeRef1 (tag1)
+        assertEquals(2, r.rowRef(9, 1, 0, nix))
+        assertEquals(5, r.rowRef(9, 1, nix, tdr))
+
+        // MemberRef: name, class = TypeRef1 (tag1,3-bit parent), sig
+        val mrp = r.codedIxTag(3, r.rowCounts[2], r.rowCounts[1])
+        assertEquals("Ctor", r.s(r.rowRef(10, 1, 0, w)))
+        assertEquals(9, r.rowRef(10, 1, w, mrp))
+        assertArrayEquals(byteArrayOf(0x20, 0x00, 0x01), r.blob(r.rowRef(10, 1, w + mrp, bsz)))
+
+        // Constant: type I4 + pad, parent = Field1 (tag0), value42
+        val hc = r.codedIx(r.rowCounts[4], r.rowCounts[8], r.rowCounts[23])
+        assertEquals(0x08, r.rowU16(11, 1, 0)) // type byte + pad byte
+        assertEquals(4, r.rowRef(11, 1, 2, hc))
+        assertArrayEquals(byteArrayOf(42, 0, 0, 0), r.blob(r.rowRef(11, 1, 2 + hc, bsz)))
+
+        // CustomAttribute: parent = TypeDef2 (tag3,5-bit), type = MethodDef1 (tag2,3-bit)
+        val hca = r.codedIxTag(
+            5, r.rowCounts[6], r.rowCounts[4], r.rowCounts[1], r.rowCounts[2], r.rowCounts[8],
+            r.rowCounts[10], r.rowCounts[23], r.rowCounts[32], r.rowCounts[35], 1,
+        )
+        val cat = r.codedIxTag(3, r.rowCounts[6], r.rowCounts[10])
+        assertEquals((2 shl 5) or 3, r.rowRef(12, 1, 0, hca))
+        assertEquals((1 shl 3) or 2, r.rowRef(12, 1, hca, cat))
+        assertArrayEquals(byteArrayOf(0x01, 0x00, 0x00, 0x00), r.blob(r.rowRef(12, 1, hca + cat, bsz)))
+
+        // PropertyMap: parent TypeDef2 -> Property1; Property rows
+        val pix = r.rowIx(r.rowCounts[23])
+        assertEquals(2, r.rowRef(21, 1, 0, nix))
+        assertEquals(1, r.rowRef(21, 1, nix, pix))
+        assertEquals(0x06, r.rowU16(23, 1, 0))
+        assertEquals("Value", r.s(r.rowRef(23, 1, 2, w)))
+        assertArrayEquals(byteArrayOf(0x20, 0x00, 0x08), r.blob(r.rowRef(23, 1, 2 + w, bsz)))
+
+        // MethodSemantics: getter on MethodDef1 -> Property1 (tag1)
+        val mix = r.rowIx(r.rowCounts[6])
+        val hs = r.codedIx(r.rowCounts[6], r.rowCounts[23], 0)
+        assertEquals(1, r.rowU16(24, 1, 0))
+        assertEquals(1, r.rowRef(24, 1, 2, mix))
+        assertEquals(5, r.rowRef(24, 1, 2 + mix, hs))
+
+        // GenericParameter: number0 flags0 owner TypeDef2 (tag0) name T
+        val tom = r.codedIxTag(1, r.rowCounts[2], r.rowCounts[6])
+        assertEquals(0, r.rowU16(42, 1, 0))
+        assertEquals(0, r.rowU16(42, 1, 2))
+        assertEquals(4, r.rowRef(42, 1, 4, tom))
+        assertEquals("T", r.s(r.rowRef(42, 1, 4 + tom, w)))
+
+        // GenericParameterConstraint: gp1 -> TypeRef1 (tag1)
+        val gpix = r.rowIx(r.rowCounts[42])
+        assertEquals(1, r.rowRef(44, 1, 0, gpix))
+        assertEquals(5, r.rowRef(44, 1, gpix, tdr))
     }
 
     @Test
