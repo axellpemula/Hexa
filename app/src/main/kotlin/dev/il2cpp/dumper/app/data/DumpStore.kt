@@ -50,24 +50,51 @@ class DumpRecord(val dir: File) {
 
 class DumpStore(context: Context) {
     private val legacyRoot = File(context.filesDir, "dumps")
+    private val appRoot = File(context.getExternalFilesDir(null) ?: context.filesDir, "dumps").apply { mkdirs() }
 
-    /** Dumps live in app-specific external storage (Android/data/com.hexa.dump/files/dumps)
-     *  so file managers can reach them; no storage permission needed. */
-    val root: File = File(context.getExternalFilesDir(null) ?: context.filesDir, "dumps").apply { mkdirs() }
+    /** Active dumps root. Default is app-specific storage; Settings can point it at a user folder. */
+    @Volatile
+    var root: File = appRoot
+        private set
 
-    init { migrateLegacy() }
+    private val moveLock = Any()
 
-    /** One-time move of dumps from the old internal location (filesDir/dumps). */
-    private fun migrateLegacy() {
-        if (legacyRoot == root || !legacyRoot.isDirectory) return
-        val items = legacyRoot.listFiles() ?: return
-        for (item in items) {
-            if (!item.isDirectory) continue
-            val target = File(root, item.name)
-            if (target.exists()) continue
-            item.renameTo(target) // best effort; leftovers retry on next launch
+    /** One-time move of dumps from the old internal location; call off the main thread, idempotent. */
+    fun migrateLegacyNow() {
+        synchronized(moveLock) { moveDumps(legacyRoot, appRoot) }
+    }
+
+    /**
+     * Switch the dumps root (blank = app data). Finished dumps move to the new root so history,
+     * Class Browser and the viewer keep working from there. Returns false when the target is unusable.
+     */
+    fun setLocation(path: String): Boolean = synchronized(moveLock) {
+        val target = if (path.isBlank()) appRoot else File(path)
+        when {
+            target == root -> true
+            !target.isDirectory && !target.mkdirs() -> false
+            else -> {
+                moveDumps(root, target)
+                root = target
+                true
+            }
         }
-        if (legacyRoot.listFiles()?.isNotEmpty() != true) legacyRoot.delete()
+    }
+
+    /** Moves finished dump dirs from [from] to [to]; rename first, copy+delete across mounts. */
+    private fun moveDumps(from: File, to: File) {
+        if (from == to || !from.isDirectory) return
+        val items = from.listFiles() ?: return
+        for (item in items) {
+            if (!item.isDirectory || !File(item, DumpRecord.META).isFile) continue
+            val dest = File(to, item.name)
+            if (dest.exists()) continue
+            if (!item.renameTo(dest)) {
+                val ok = runCatching { item.copyRecursively(dest, overwrite = false) }.isSuccess && dest.isDirectory
+                if (ok) item.deleteRecursively()
+            }
+        }
+        if (from.listFiles()?.isNotEmpty() != true) from.delete()
     }
 
     fun newDumpDir(baseName: String): File {

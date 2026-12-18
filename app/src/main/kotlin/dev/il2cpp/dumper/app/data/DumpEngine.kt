@@ -110,14 +110,6 @@ class DumpEngine(private val context: Context, private val store: DumpStore) {
             }
             DumpRecord.writeMeta(outDir, meta)
             ui.log(LogLine("Done: ${result.typeCount} types, ${result.methodCount} methods in ${result.elapsedMs} ms", LogLine.Level.STEP))
-            if (config.outputTreeUri.isNotEmpty()) {
-                val copied = runCatching { DumpExporter.copyTo(context, config.outputTreeUri, outDir) }.getOrDefault(false)
-                ui.log(LogLine(
-                    if (copied) "Copied dump to the selected folder"
-                    else "WARNING: Couldn't copy to the selected folder — dump kept in app data",
-                    if (copied) LogLine.Level.STEP else LogLine.Level.WARN,
-                ))
-            }
             return DumpRecord(outDir)
         } finally {
             work.deleteRecursively()

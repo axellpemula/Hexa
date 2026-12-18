@@ -2,9 +2,15 @@ package dev.il2cpp.dumper.app.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.provider.DocumentsContract
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -33,8 +39,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hexa.dump.BuildConfig
@@ -107,27 +117,69 @@ fun SettingsScreen(vm: MainViewModel) {
             item { Group("Output") }
             item {
                 val context = LocalContext.current
+                var pendingPath by remember { mutableStateOf<String?>(null) }
+                var pickError by remember { mutableStateOf<String?>(null) }
+
+                fun saveLocation(path: String) {
+                    pickError = null
+                    vm.updateSettings { it.copy(outputPath = path) }
+                }
+
+                val allFilesLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+                    val p = pendingPath
+                    pendingPath = null
+                    if (p == null) return@rememberLauncherForActivityResult
+                    if (Environment.isExternalStorageManager()) saveLocation(p)
+                    else pickError = "All-files access is required to write there"
+                }
+                val writeLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+                    val p = pendingPath
+                    pendingPath = null
+                    if (p == null) return@rememberLauncherForActivityResult
+                    if (granted) saveLocation(p) else pickError = "Storage permission is required"
+                }
                 val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-                    if (uri != null) {
-                        context.contentResolver.takePersistableUriPermission(
-                            uri,
-                            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-                        )
-                        vm.updateSettings { it.copy(outputTreeUri = uri.toString()) }
+                    if (uri == null) return@rememberLauncherForActivityResult
+                    val path = pathFromTree(uri)
+                    if (path == null) {
+                        pickError = "Pick a folder on this device's storage"
+                        return@rememberLauncherForActivityResult
+                    }
+                    val needsAllFiles = Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()
+                    val needsWrite = Build.VERSION.SDK_INT < 30 &&
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) !=
+                        PackageManager.PERMISSION_GRANTED
+                    when {
+                        needsAllFiles -> {
+                            pendingPath = path
+                            allFilesLauncher.launch(
+                                Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}"))
+                            )
+                        }
+                        needsWrite -> {
+                            pendingPath = path
+                            writeLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                        }
+                        else -> saveLocation(path)
                     }
                 }
+
                 Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Dump location", style = MaterialTheme.typography.bodyLarge)
                         Text(
-                            if (s.outputTreeUri.isEmpty()) "App data only"
-                            else "Copies to ${treeLabel(s.outputTreeUri)}",
+                            if (s.outputPath.isEmpty()) "App data only" else s.outputPath,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
+                        if (pickError != null) {
+                            Text(pickError!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
                     }
-                    if (s.outputTreeUri.isNotEmpty()) {
-                        TextButton(onClick = { vm.updateSettings { it.copy(outputTreeUri = "") } }) { Text("Reset") }
+                    if (s.outputPath.isNotEmpty()) {
+                        TextButton(onClick = { saveLocation("") }) { Text("Reset") }
                     }
                     TextButton(onClick = { picker.launch(null) }) { Text("Choose…") }
                 }
@@ -166,11 +218,16 @@ private fun Field(value: String, label: String, hint: String, onChange: (String)
     )
 }
 
-/** "primary:Download/Hexa" → "Download/Hexa" for the settings summary line. */
-private fun treeLabel(uri: String): String = runCatching {
-    val id = DocumentsContract.getTreeDocumentId(Uri.parse(uri))
-    if (':' in id) id.substringAfter(':') else id
-}.getOrDefault("chosen folder")
+/** SAF tree URI → absolute path, only for the system externalstorage provider. */
+private fun pathFromTree(uri: Uri): String? {
+    if (uri.authority != "com.android.externalstorage.documents") return null
+    val id = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull() ?: return null
+    val parts = id.split(':', limit = 2)
+    if (parts.size != 2 || parts[1].isEmpty()) return null
+    val base = if (parts[0] == "primary") Environment.getExternalStorageDirectory().absolutePath
+               else "/storage/${parts[0]}"
+    return "$base/${parts[1]}"
+}
 
 @Composable
 private fun Toggle(title: String, subtitle: String?, checked: Boolean, icon: androidx.compose.ui.graphics.vector.ImageVector? = null, onToggle: () -> Unit) {

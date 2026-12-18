@@ -27,6 +27,4 @@ data class Config(
     val manualCodeRegistration: Long = 0L,
     /** Manual MetadataRegistration (used together with [manualCodeRegistration]). */
     val manualMetadataRegistration: Long = 0L,
-    /** SAF tree URI where finished dumps are auto-copied ("" = keep in app data only). */
-    val outputTreeUri: String = "",
 )

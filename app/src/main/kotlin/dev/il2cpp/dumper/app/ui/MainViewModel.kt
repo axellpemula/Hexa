@@ -70,7 +70,19 @@ class MainViewModel : ViewModel() {
     val dumpState: StateFlow<DumpController.State> = DumpController.state
 
     init {
-        refreshDumps()
+        viewModelScope.launch {
+            var lastPath: String? = null
+            settingsRepo.settings.collect { s ->
+                if (s.outputPath != lastPath) {
+                    lastPath = s.outputPath
+                    withContext(Dispatchers.IO) {
+                        store.migrateLegacyNow()
+                        store.setLocation(s.outputPath)
+                    }
+                    refreshDumps()
+                }
+            }
+        }
     }
 
     fun navigate(screen: Screen) {

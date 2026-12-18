@@ -34,8 +34,8 @@ data class AppSettings(
     val noRedirectedPointer: Boolean = false,
     val codeRegistration: String = "",
     val metadataRegistration: String = "",
-    // Output: SAF tree where finished dumps are auto-copied ("" = app data only)
-    val outputTreeUri: String = "",
+    // Output: absolute dumps root ("" = default app data)
+    val outputPath: String = "",
 )
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
@@ -61,7 +61,7 @@ class SettingsRepository(private val context: Context) {
         val noRedirectedPointer = booleanPreferencesKey("no_redirected_pointer")
         val codeRegistration = stringPreferencesKey("code_registration")
         val metadataRegistration = stringPreferencesKey("metadata_registration")
-        val outputTreeUri = stringPreferencesKey("output_tree_uri")
+        val outputPath = stringPreferencesKey("output_path")
     }
 
     private fun read(p: Preferences) = AppSettings(
@@ -84,7 +84,7 @@ class SettingsRepository(private val context: Context) {
         noRedirectedPointer = p[Keys.noRedirectedPointer] ?: false,
         codeRegistration = p[Keys.codeRegistration] ?: "",
         metadataRegistration = p[Keys.metadataRegistration] ?: "",
-        outputTreeUri = p[Keys.outputTreeUri] ?: "",
+        outputPath = p[Keys.outputPath] ?: "",
     )
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { p -> read(p) }
@@ -111,7 +111,7 @@ class SettingsRepository(private val context: Context) {
             p[Keys.noRedirectedPointer] = n.noRedirectedPointer
             p[Keys.codeRegistration] = n.codeRegistration
             p[Keys.metadataRegistration] = n.metadataRegistration
-            p[Keys.outputTreeUri] = n.outputTreeUri
+            p[Keys.outputPath] = n.outputPath
         }
     }
 }
@@ -139,5 +139,4 @@ fun AppSettings.toDumpConfig() = dev.il2cpp.dumper.core.Config(
     dumpBaseAddress = parseHex0(dumpBaseAddress),
     manualCodeRegistration = parseHex0(codeRegistration),
     manualMetadataRegistration = parseHex0(metadataRegistration),
-    outputTreeUri = outputTreeUri,
 )
