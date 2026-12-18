@@ -68,16 +68,12 @@ jobs:
         if: failure()
         run: |
           if [ -f build.log ]; then
-            matches="$(grep -E "^e: |error:|FAILURE:|What went wrong|FAILED|Caused by:|Execution failed for task|java\.lang\.[A-Za-z]+(Exception|Error) at" build.log | sed 's/^ *//' | awk '!seen[$0]++' | head -20 || true)"
-            if [ -n "$matches" ]; then
-              printf '%s\n' "$matches" | while IFS= read -r line; do
-                echo "::error::$line"
-              done
-            else
-              tail -n 8 build.log | while IFS= read -r line; do
-                echo "::error::$line"
-              done
-            fi
+            {
+              grep -E "^e: |error:|FAILURE:|What went wrong|FAILED|Caused by:|Execution failed for task|java\.lang\.[A-Za-z]+(Exception|Error) at" build.log || true
+              awk '/What went wrong:/{for(i=0;i<12 && (getline l)>0;i++) print l}' build.log
+            } | sed 's/^ *//' | awk '!seen[$0]++' | head -30 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
           fi
 
       - name: Upload build log
