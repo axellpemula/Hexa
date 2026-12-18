@@ -23,6 +23,7 @@
 - **Dump history dasar:** completed dump diberi manifest lokal dan tampil dalam daftar 30 hasil terbaru, dengan ekspor ZIP per item. Belum ada detail screen, viewer, pencarian, browser class, atau penghapusan dari UI.
 - **Sudah ada di MAUI:** pasangan file mentah, konfigurasi, kontrol lanjutan, input manual, memory dump/FAT index, ekspor output ZIP, dan generator script/DummyDll tersedia pada source.
 - **GitHub Actions:** workflow `.github/workflows/build.yml` menjalankan smoke tests, memasang .NET MAUI Android workload, membangun APK debug, dan mengunggah artifact `hexa-android-debug`.
+- **Lokasi output (2026-12-18):** dump disimpan di storage eksternal aplikasi `Android/data/com.hexa.dump/files/dumps` (tanpa izin storage); dump lama di `filesDir/dumps` dimigrasikan sekali saat aplikasi dibuka. Pemilih folder SAF belum ada — share sheet tetap jalur ekspor ke PC/lain app (Android 13+ membatasi akses `Android/data` untuk app lain).
 
 ## Belum dimigrasikan / masih gap
 

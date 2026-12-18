@@ -49,7 +49,26 @@ class DumpRecord(val dir: File) {
 }
 
 class DumpStore(context: Context) {
-    val root: File = File(context.filesDir, "dumps").apply { mkdirs() }
+    private val legacyRoot = File(context.filesDir, "dumps")
+
+    /** Dumps live in app-specific external storage (Android/data/com.hexa.dump/files/dumps)
+     *  so file managers can reach them; no storage permission needed. */
+    val root: File = File(context.getExternalFilesDir(null) ?: context.filesDir, "dumps").apply { mkdirs() }
+
+    init { migrateLegacy() }
+
+    /** One-time move of dumps from the old internal location (filesDir/dumps). */
+    private fun migrateLegacy() {
+        if (legacyRoot == root || !legacyRoot.isDirectory) return
+        val items = legacyRoot.listFiles() ?: return
+        for (item in items) {
+            if (!item.isDirectory) continue
+            val target = File(root, item.name)
+            if (target.exists()) continue
+            item.renameTo(target) // best effort; leftovers retry on next launch
+        }
+        if (legacyRoot.listFiles()?.isNotEmpty() != true) legacyRoot.delete()
+    }
 
     fun newDumpDir(baseName: String): File {
         val safe = baseName.replace(Regex("[^A-Za-z0-9._-]"), "_").take(60).ifEmpty { "dump" }
