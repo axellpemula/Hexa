@@ -1,0 +1,21 @@
+.gradle/
+build/
+*/build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+captures/
+.cxx/
+
+# Signing key — generate your own, never commit
+app/*.jks
+app/*.keystore
+
+# Kotlin Gradle compiler data
+.kotlin/
+/build/
+
+# .NET / MAUI generated files
+**/bin/
+**/obj/
