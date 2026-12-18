@@ -17,8 +17,9 @@ object DumpExporter {
         val resolver = context.contentResolver
         val tree = Uri.parse(treeUriString)
         val treeDoc = DocumentsContract.getTreeDocumentId(tree)
+        val parentDocUri = DocumentsContract.buildDocumentUriUsingTree(tree, treeDoc)
         val dirUri = findChild(resolver, tree, treeDoc, dir.name)
-            ?: DocumentsContract.createDirectory(resolver, tree, treeDoc, dir.name)
+            ?: DocumentsContract.createDocument(resolver, parentDocUri, DocumentsContract.Document.MIME_TYPE_DIR, dir.name)
             ?: return false
         val dirDoc = DocumentsContract.getDocumentId(dirUri)
         for (f in dir.listFiles() ?: return false) {
