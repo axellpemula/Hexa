@@ -1,5 +1,10 @@
 package dev.il2cpp.dumper.app.ui.screens
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.DocumentsContract
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -18,15 +23,18 @@ import androidx.compose.material.icons.rounded.SettingsBrightness
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hexa.dump.BuildConfig
@@ -77,6 +85,54 @@ fun SettingsScreen(vm: MainViewModel) {
             item { Toggle("Copy disassembler scripts", "ida.py, ghidra.py, Il2CppBinaryNinja…", s.generateScripts) { vm.updateSettings { it.copy(generateScripts = !it.generateScripts) } } }
             item { Toggle("Generate offsets.h", "C++ offsets header for all methods", s.generateOffsets) { vm.updateSettings { it.copy(generateOffsets = !it.generateOffsets) } } }
 
+            item { Group("Advanced") }
+            item { Toggle("Force IL2CPP version", "Use a fixed version instead of the detected one", s.forceVersionOn) {
+                vm.updateSettings { it.copy(forceVersionOn = !it.forceVersionOn) }
+            } }
+            if (s.forceVersionOn) item {
+                Field(s.forceVersion, "Version", "24.3") { v -> vm.updateSettings { it.copy(forceVersion = v) } }
+            }
+            item { Toggle("Treat as memory dump", "For dumps taken from process memory", s.memoryDump) {
+                vm.updateSettings { it.copy(memoryDump = !it.memoryDump) }
+            } }
+            if (s.memoryDump) {
+                item { Field(s.dumpBaseAddress, "Base address (hex)", "0x7100000000") { v -> vm.updateSettings { it.copy(dumpBaseAddress = v) } } }
+                item { Toggle("No redirected pointer", "Skip the pointer reload step", s.noRedirectedPointer) {
+                    vm.updateSettings { it.copy(noRedirectedPointer = !it.noRedirectedPointer) }
+                } }
+            }
+            item { Field(s.codeRegistration, "CodeRegistration (hex)", "0x0 = auto") { v -> vm.updateSettings { it.copy(codeRegistration = v) } } }
+            item { Field(s.metadataRegistration, "MetadataRegistration (hex)", "0x0 = auto") { v -> vm.updateSettings { it.copy(metadataRegistration = v) } } }
+
+            item { Group("Output") }
+            item {
+                val context = LocalContext.current
+                val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+                    if (uri != null) {
+                        context.contentResolver.takePersistableUriPermission(
+                            uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                        )
+                        vm.updateSettings { it.copy(outputTreeUri = uri.toString()) }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Dump location", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            if (s.outputTreeUri.isEmpty()) "App data only"
+                            else "Copies to ${treeLabel(s.outputTreeUri)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (s.outputTreeUri.isNotEmpty()) {
+                        TextButton(onClick = { vm.updateSettings { it.copy(outputTreeUri = "") } }) { Text("Reset") }
+                    }
+                    TextButton(onClick = { picker.launch(null) }) { Text("Choose…") }
+                }
+            }
+
             item { Group("About") }
             item {
                 Column(Modifier.padding(vertical = 8.dp)) {
@@ -96,6 +152,25 @@ private fun Group(title: String) {
     Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
         modifier = Modifier.padding(top = 20.dp, bottom = 4.dp))
 }
+
+@Composable
+private fun Field(value: String, label: String, hint: String, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        label = { Text(label) },
+        placeholder = { Text(hint) },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        textStyle = MaterialTheme.typography.bodyMedium,
+    )
+}
+
+/** "primary:Download/Hexa" → "Download/Hexa" for the settings summary line. */
+private fun treeLabel(uri: String): String = runCatching {
+    val id = DocumentsContract.getTreeDocumentId(Uri.parse(uri))
+    if (':' in id) id.substringAfter(':') else id
+}.getOrDefault("chosen folder")
 
 @Composable
 private fun Toggle(title: String, subtitle: String?, checked: Boolean, icon: androidx.compose.ui.graphics.vector.ImageVector? = null, onToggle: () -> Unit) {

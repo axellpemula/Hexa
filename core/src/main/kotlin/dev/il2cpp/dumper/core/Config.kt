@@ -21,4 +21,12 @@ data class Config(
     val copyScripts: Boolean = true,
     /** Generate frida-il2cpp offsets + C++ offsets header for all methods. */
     val generateOffsetsHeader: Boolean = true,
+    /** Base address of a memory dump (0 = not a memory dump / continue as normal file). */
+    val dumpBaseAddress: Long = 0L,
+    /** Manual CodeRegistration; both manual registrations non-zero skip auto search. */
+    val manualCodeRegistration: Long = 0L,
+    /** Manual MetadataRegistration (used together with [manualCodeRegistration]). */
+    val manualMetadataRegistration: Long = 0L,
+    /** SAF tree URI where finished dumps are auto-copied ("" = keep in app data only). */
+    val outputTreeUri: String = "",
 )

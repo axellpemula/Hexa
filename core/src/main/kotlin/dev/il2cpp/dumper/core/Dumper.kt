@@ -37,6 +37,9 @@ interface DumpInteraction {
     /** Called when auto search fails. Return (CodeRegistration, MetadataRegistration) or null to abort. */
     fun askRegistrations(): Pair<Long, Long>? = null
 
+    /** Manual registrations supplied up front (both non-zero). Skips auto search when present. */
+    fun manualRegistrations(): Pair<Long, Long>? = null
+
     /** Mach-O FAT: choose architecture index. Default prefers 64-bit. */
     fun chooseFatArch(fats: Array<Fat>): Int = fats.indexOfFirst { it.magic == 0xFEEDFACFL }.coerceAtLeast(0)
 
@@ -129,16 +132,22 @@ class Dumper(
         progress.onProgress("searching", -1f)
         logger.log("Searching...")
         try {
-            val methodCount = metadata.methodDefs.count { it.methodIndex >= 0 }
-            var flag = il2Cpp.plusSearch(methodCount, metadata.typeDefs.size, metadata.imageDefs.size)
-            progress.checkCancelled()
-            if (!flag) flag = il2Cpp.search()
-            if (!flag) flag = il2Cpp.symbolSearch()
-            if (!flag) {
-                logger.log("ERROR: Can't use auto mode to process file, try manual mode.")
-                val regs = interaction.askRegistrations()
-                    ?: throw DumpException("ERROR: Can't use auto mode to process file, try manual mode.")
-                il2Cpp.init(regs.first, regs.second)
+            val manual = interaction.manualRegistrations()
+            if (manual != null) {
+                logger.log("Using manual CodeRegistration 0x${java.lang.Long.toHexString(manual.first)} / MetadataRegistration 0x${java.lang.Long.toHexString(manual.second)}")
+                il2Cpp.init(manual.first, manual.second)
+            } else {
+                val methodCount = metadata.methodDefs.count { it.methodIndex >= 0 }
+                var flag = il2Cpp.plusSearch(methodCount, metadata.typeDefs.size, metadata.imageDefs.size)
+                progress.checkCancelled()
+                if (!flag) flag = il2Cpp.search()
+                if (!flag) flag = il2Cpp.symbolSearch()
+                if (!flag) {
+                    logger.log("ERROR: Can't use auto mode to process file, try manual mode.")
+                    val regs = interaction.askRegistrations()
+                        ?: throw DumpException("ERROR: Can't use auto mode to process file, try manual mode.")
+                    il2Cpp.init(regs.first, regs.second)
+                }
             }
             if (il2Cpp.version >= 27 && il2Cpp.isDumped) {
                 val typeDef = metadata.typeDefs[0]

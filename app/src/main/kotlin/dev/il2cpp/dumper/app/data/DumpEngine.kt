@@ -71,7 +71,13 @@ class DumpEngine(private val context: Context, private val store: DumpStore) {
                 }
             }
             val interaction = object : dev.il2cpp.dumper.core.DumpInteraction {
-                override fun askDumpAddress() = prepared.dumpBaseAddress
+                override fun askDumpAddress() =
+                    if (prepared.dumpBaseAddress != 0L) prepared.dumpBaseAddress else config.dumpBaseAddress
+
+                override fun manualRegistrations(): Pair<Long, Long>? =
+                    if (config.manualCodeRegistration != 0L && config.manualMetadataRegistration != 0L)
+                        config.manualCodeRegistration to config.manualMetadataRegistration
+                    else null
             }
             val result: DumpResult = try {
                 Dumper(config, logger, progress, interaction).dump(
@@ -104,6 +110,14 @@ class DumpEngine(private val context: Context, private val store: DumpStore) {
             }
             DumpRecord.writeMeta(outDir, meta)
             ui.log(LogLine("Done: ${result.typeCount} types, ${result.methodCount} methods in ${result.elapsedMs} ms", LogLine.Level.STEP))
+            if (config.outputTreeUri.isNotEmpty()) {
+                val copied = runCatching { DumpExporter.copyTo(context, config.outputTreeUri, outDir) }.getOrDefault(false)
+                ui.log(LogLine(
+                    if (copied) "Copied dump to the selected folder"
+                    else "WARNING: Couldn't copy to the selected folder — dump kept in app data",
+                    if (copied) LogLine.Level.STEP else LogLine.Level.WARN,
+                ))
+            }
             return DumpRecord(outDir)
         } finally {
             work.deleteRecursively()
