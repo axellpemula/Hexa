@@ -26,7 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.SettingsBrightness
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -66,7 +66,7 @@ fun SettingsScreen(vm: MainViewModel) {
             item { Group("Appearance") }
             item {
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                    val modes = listOf(ThemeMode.SYSTEM to Icons.Rounded.SettingsBrightness, ThemeMode.LIGHT to Icons.Rounded.LightMode, ThemeMode.DARK to Icons.Rounded.DarkMode)
+                    val modes = listOf(ThemeMode.SYSTEM to Icons.Rounded.PhoneAndroid, ThemeMode.LIGHT to Icons.Rounded.LightMode, ThemeMode.DARK to Icons.Rounded.DarkMode)
                     modes.forEachIndexed { i, (mode, icon) ->
                         SegmentedButton(
                             selected = s.themeMode == mode,
