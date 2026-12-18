@@ -138,7 +138,7 @@ class DummyDllWriterTest {
             val ss = if (heapSizes and 1 != 0) 4 else 2
             val bs = if (heapSizes and 2 != 0) 4 else 2
             return when (id) {
-                0 -> 2 + ss + (if (heapSizes and 4 != 0) 2 else 4) + ss + ss
+                0 -> 2 + ss + (if (heapSizes and 4 != 0) 4 else 2) + ss + ss
                 1 -> codedIx(rowCounts[0], 0, rowCounts[35], rowCounts[1]) + ss + ss
                 2 -> 4 + ss + ss + codedIx(rowCounts[1], rowCounts[2], 0) + rowIx(rowCounts[4]) + rowIx(rowCounts[6])
                 4 -> 2 + ss + bs
