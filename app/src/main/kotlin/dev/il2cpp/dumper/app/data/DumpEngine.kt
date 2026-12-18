@@ -71,7 +71,13 @@ class DumpEngine(private val context: Context, private val store: DumpStore) {
                 }
             }
             val interaction = object : dev.il2cpp.dumper.core.DumpInteraction {
-                override fun askDumpAddress() = prepared.dumpBaseAddress
+                override fun askDumpAddress() =
+                    if (prepared.dumpBaseAddress != 0L) prepared.dumpBaseAddress else config.dumpBaseAddress
+
+                override fun manualRegistrations(): Pair<Long, Long>? =
+                    if (config.manualCodeRegistration != 0L && config.manualMetadataRegistration != 0L)
+                        config.manualCodeRegistration to config.manualMetadataRegistration
+                    else null
             }
             val result: DumpResult = try {
                 Dumper(config, logger, progress, interaction).dump(
@@ -129,7 +135,7 @@ class DumpEngine(private val context: Context, private val store: DumpStore) {
                 ui.log(LogLine("Raw pair selected: $binaryName + $metadataName", LogLine.Level.INFO))
                 val binaryFile = copyUriToFile(input.binaryUri, File(work, "libil2cpp.so"), ui)
                 val metadataFile = copyUriToFile(input.metadataUri, File(work, "global-metadata.dat"), ui)
-                Prepared(binaryFile, metadataFile, binaryName.substringBeforeLast('.'), "", "", 0L)
+                return Prepared(binaryFile, metadataFile, binaryName.substringBeforeLast('.'), "", "", 0L)
             }
 
             is DumpInput.App -> {

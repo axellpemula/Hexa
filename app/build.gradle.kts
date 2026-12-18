@@ -35,9 +35,10 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // R8 kept off: the app is validated only through CI + device installs,
+            // so prefer runtime correctness over size until there is a test loop for it.
+            isMinifyEnabled = false
+            isShrinkResources = false
             if (canSignRelease) signingConfig = signingConfigs.getByName("release")
         }
     }

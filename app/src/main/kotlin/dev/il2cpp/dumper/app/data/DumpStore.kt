@@ -49,14 +49,74 @@ class DumpRecord(val dir: File) {
 }
 
 class DumpStore(context: Context) {
-    val root: File = File(context.filesDir, "dumps").apply { mkdirs() }
+    private val legacyRoot = File(context.filesDir, "dumps")
+    private val appRoot = File(context.getExternalFilesDir(null) ?: context.filesDir, "dumps").apply { mkdirs() }
+
+    /** Active dumps root. Default is app-specific storage; Settings can point it at a user folder. */
+    @Volatile
+    var root: File = appRoot
+        private set
+
+    private val moveLock = Any()
+
+    /** One-time move of dumps from the old internal location; call off the main thread, idempotent. */
+    fun migrateLegacyNow() {
+        synchronized(moveLock) { moveDumps(legacyRoot, appRoot) }
+    }
+
+    /**
+     * Switch the dumps root (blank = app data). Finished dumps move to the new root so history,
+     * Class Browser and the viewer keep working from there. Returns false when the target is unusable.
+     */
+    fun setLocation(path: String): Boolean = synchronized(moveLock) {
+        val target = if (path.isBlank()) appRoot else File(path)
+        when {
+            target == root -> true
+            !target.isDirectory && !target.mkdirs() -> false
+            !canWrite(target) -> false
+            else -> {
+                moveDumps(root, target)
+                root = target
+                true
+            }
+        }
+    }
+
+    /** Actual write test — isDirectory alone passes without storage permission. */
+    private fun canWrite(dir: File): Boolean {
+        val probe = File(dir, ".hexa_probe")
+        val ok = runCatching { probe.writeText("ok") }.isSuccess
+        if (ok) probe.delete()
+        return ok
+    }
+
+    /** Moves finished dump dirs from [from] to [to]; rename first, copy+delete across mounts. */
+    private fun moveDumps(from: File, to: File) {
+        if (from == to || !from.isDirectory) return
+        val items = from.listFiles() ?: return
+        for (item in items) {
+            if (!item.isDirectory || !File(item, DumpRecord.META).isFile) continue
+            val dest = File(to, item.name)
+            if (dest.exists()) continue
+            if (!item.renameTo(dest)) {
+                val ok = runCatching { item.copyRecursively(dest, overwrite = false) }.isSuccess && dest.isDirectory
+                if (ok) item.deleteRecursively()
+            }
+        }
+        if (from.listFiles()?.isNotEmpty() != true) from.delete()
+    }
 
     fun newDumpDir(baseName: String): File {
         val safe = baseName.replace(Regex("[^A-Za-z0-9._-]"), "_").take(60).ifEmpty { "dump" }
         var dir = File(root, "${safe}_${System.currentTimeMillis()}")
         var i = 1
         while (dir.exists()) dir = File(root, "${safe}_${System.currentTimeMillis()}_${i++}")
-        dir.mkdirs()
+        if (!dir.isDirectory && !dir.mkdirs()) {
+            throw dev.il2cpp.dumper.core.DumpException(
+                "Couldn't create the dump folder at ${dir.parent}. " +
+                    "Check the output location in Settings → Output and its storage permission."
+            )
+        }
         return dir
     }
 

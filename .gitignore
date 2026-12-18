@@ -15,7 +15,3 @@ app/*.keystore
 # Kotlin Gradle compiler data
 .kotlin/
 /build/
-
-# .NET / MAUI generated files
-**/bin/
-**/obj/

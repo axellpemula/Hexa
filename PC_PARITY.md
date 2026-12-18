@@ -1,30 +1,23 @@
-# Parity Il2CppDumper PC dan fitur MAUI
+# Parity Il2CppDumper PC
 
-Baseline: Perfare/Il2CppDumper v6.7.46. Replatform MAUI/.NET Android dipilih agar engine C# dapat memakai Mono.Cecil di runtime .NET Android. Project Kotlin lama dipertahankan sebagai referensi, bukan dianggap sudah berpindah otomatis.
+Baseline: Perfare/Il2CppDumper v6.7.46. Implementasi berjalan di Kotlin (`app/` + `core/`); upaya replatform MAUI/.NET dihapus dari repo pada 2026-12-18 (riwayat di git).
 
 ## Parity dumper yang diminta
 
-- **DummyDll:** exporter Mono.Cecil terintegrasi dan diaktifkan lewat konfigurasi UI. Engine build berhasil; output belum divalidasi dengan sampel nyata atau dnSpy/ILSpy.
-- **Kontrol lanjutan:** Force IL2CPP version, ForceDump, dan NoRedirectedPointer tersedia.
+- **DummyDll:** penulis DLL ECMA-335 di Kotlin — Fase 1 (TypeDef/Field/Method/Param + PE32+/CLI) divalidasi user di dnSpy (2026-12-18); Fase 2 (interfaces, properties, custom attributes, Constant, generics) lulus CI, output-nya masih menunggu validasi dnSpy. Default `generateDummyDll=false`.
+- **Kontrol lanjutan:** Force IL2CPP version, ForceDump, dan NoRedirectedPointer tersedia di Settings.
 - **Mode manual:** CodeRegistration dan MetadataRegistration tersedia untuk fallback ketika auto-search gagal.
 - **Memory dump:** input base address dan pointer mode tersedia.
-- **FAT Mach-O:** pilihan indeks slice zero-based tersedia, belum diuji dengan fixture FAT.
-- **Lokasi output:** hasil disimpan di app-private storage dan dapat diekspor sebagai ZIP melalui share sheet. Folder picker langsung belum ada.
+- **FAT Mach-O:** pilihan indeks slice zero-based tersedia, dengan fixture FAT sintetis.
+- **Lokasi output:** pilih folder lewat SAF (izin sesuai versi Android) atau default app-private storage; ekspor ZIP via share sheet.
 - **Konfigurasi:** load config JSON dan save/share JSON tersedia; kompatibilitas round-trip dengan file config PC belum diverifikasi.
 
-## Migrasi tambahan dari Kotlin
+## Status uji
 
-- Pemilih arsip mendukung satu atau beberapa APK/ZIP. Resolver memeriksa arsip akar dan APK/ZIP bersarang; dapat menggabungkan executable dan metadata dari APK split terpisah, memilih ABI dengan prioritas, serta mengenali kandidat metadata melalui header magic/version bila namanya berubah.
-- Uji sintetis yang lulus: APK biasa, APK bersarang dalam bundle ZIP, pasangan split APK, dan metadata rename berbasis header. Ini bukan pengujian Android atau paket nyata.
-- Log engine ditampilkan sebagai status tahap; tombol cancel membatalkan pada batas tahap. Pencarian registrasi, dekompilasi, dan ekspor yang sedang berlangsung belum menghormati cancel di setiap iterasi.
-- **Metadata Doctor:** implementasi .NET mendiagnosis header/version, menghitung entropy/zero ratio dan marker, serta mencoba pemulihan sederhana yang diverifikasi ulang melalui parser. UI menganalisis file hingga 128 MiB (recovery probe dibatasi 16 MiB) dan hanya memilih salinan recovered baru setelah persetujuan. Belum ada fixture valid untuk memverifikasi pemulihan positif.
-- **History dasar:** manifest lokal untuk dump selesai, daftar 30 item, dan ekspor ZIP per item. Detail, file viewer, pencarian, dan class browser masih belum ada.
-- Pasangan file mentah dan bundling script generator tetap tersedia pada source MAUI; runtime packaging script belum diverifikasi.
+- Test sintetis lulus: APK biasa, APK bersarang dalam bundle ZIP, pasangan split APK, metadata rename berbasis header, FAT Mach-O, OBB, dan klasifikasi MetadataDoctor. Ini bukan pengujian paket nyata.
+- Dump end-to-end dua game nyata lolos di device (2026-12-18) setelah fix OOM; preset config dan artifact release masih menunggu uji device.
+- Validasi end-to-end DummyDll Fase 2 (atribut, constant, generics, property) di dnSpy masih terbuka.
 
-## Gap migrasi Kotlin
+## Gap yang tersisa
 
-History/store dan detail dump, Class Browser/viewer/search, Metadata Doctor, metadata diff, serta installed-app browser/scanner belum dimigrasikan ke MAUI. Pemilih folder output langsung, worker tahan background, dan cancel granular juga belum ada.
-
-## Validasi
-
-Engine .NET berhasil dibuild dengan 0 error (3 warning CA2022 dari parser NSO). Test resolver arsip sintetis lulus. Source MAUI terbaru belum dibuild ulang dan tidak ada APK yang dapat diuji; validasi end-to-end DummyDll, memory dump, manual registration, FAT Mach-O, rename metadata dan dukungan paket produksi masih terbuka.
+- Fixture sampel game nyata untuk mode registrasi manual; jalur recovery positif Metadata Doctor; pemilih folder bila izin kurang pada Android versi lama; cancel granular untuk operasi engine yang panjang.

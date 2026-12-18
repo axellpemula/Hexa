@@ -17,18 +17,11 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     env:
-      DOTNET_NOLOGO: true
-      DOTNET_CLI_TELEMETRY_OPTOUT: 1
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
       ANDROID_HOME: /usr/local/lib/android/sdk
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Set up .NET SDK
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 10.0.x
 
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -36,33 +29,90 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Install Android SDK components
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', '**/*.gradle.kts') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      # Debug stays one signed APK; release is signed with the committed
+      # keystore (signing/hexa-release.p12) for update continuity.
+      # Split into two Gradle invocations so the release tasks (lint/desugar)
+      # get a fresh JVM instead of piling onto the debug build's heap.
+      - name: Build debug APK (core tests + assembleDebug)
         run: |
-          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
-          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
-            "platform-tools" \
-            "platforms;android-36" \
-            "build-tools;36.0.0"
+          set -o pipefail
+          chmod +x gradlew
+          ./gradlew :core:test :app:assembleDebug --no-daemon 2>&1 | tee build.log
 
-      - name: Install MAUI Android workload
-        run: dotnet workload install maui-android
+      - name: Build release APK (assembleRelease)
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ github.workspace }}/signing/hexa-release.p12
+          ANDROID_KEYSTORE_PASSWORD: hexa-release
+          ANDROID_KEY_ALIAS: hexa
+          ANDROID_KEY_PASSWORD: hexa-release
+        run: |
+          set -o pipefail
+          ./gradlew :app:assembleRelease --no-daemon 2>&1 | tee -a build.log
 
-      - name: Run source-level smoke tests
-        run: dotnet run --project dotnet-android-tests/ArchiveResolver.Tests.csproj --configuration Release
+      # Prove the debug signature and that the launcher icon resources
+      # actually resolved into the package.
+      - name: Verify APK signature and launcher icon
+        run: |
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          BT="$(ls -d "$ANDROID_SDK_ROOT"/build-tools/* | sort -V | tail -n 1)"
+          "$BT/apksigner" verify --print-certs "$APK"
+          "$BT/aapt2" dump badging "$APK" | tee badging.log
+          grep -q "launchable-activity" badging.log
+          grep -q "application-icon" badging.log
 
-      - name: Build Android APK
-        run: >-
-          dotnet publish dotnet-android/Dumper.Mobile.csproj
-          --configuration Debug
-          --framework net10.0-android
-          -p:AndroidSdkDirectory="$ANDROID_SDK_ROOT"
-          -p:JavaSdkDirectory="$JAVA_HOME"
-          -p:AndroidPackageFormat=apk
+      # Run logs come from a host some environments cannot reach;
+      # surface the actual compiler/build errors as annotations instead.
+      - name: Surface build errors
+        if: failure()
+        run: |
+          if [ -f build.log ]; then
+            {
+              grep -E "^e: |error:|FAILURE:|What went wrong|FAILED|Caused by:|Execution failed for task|java\.lang\.[A-Za-z]+(Exception|Error) at" build.log || true
+              awk '/What went wrong:/{for(i=0;i<12 && (getline l)>0;i++) print l}' build.log
+            } | sed 's/^ *//' | awk '!seen[$0]++' | head -30 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+          fi
 
-      - name: Upload APK artifact
+      - name: Upload build log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Upload signed debug APK
         uses: actions/upload-artifact@v4
         with:
           name: hexa-android-debug
-          path: dotnet-android/bin/Debug/net10.0-android/**/*.apk
+          path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Verify release APK signature and badging
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          BT="$(ls -d "$ANDROID_SDK_ROOT"/build-tools/* | sort -V | tail -n 1)"
+          "$BT/apksigner" verify --print-certs "$APK"
+          "$BT/aapt2" dump badging "$APK" | tee badging-release.log
+          grep -q "launchable-activity" badging-release.log
+          grep -q "application-icon" badging-release.log
+
+      - name: Upload signed release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: hexa-android-release
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 30

@@ -12,6 +12,7 @@ import dev.il2cpp.dumper.core.il2cpp.Il2CppType
 import dev.il2cpp.dumper.core.il2cpp.Il2CppTypeDefinition
 import dev.il2cpp.dumper.core.il2cpp.Il2CppTypeEnum
 import dev.il2cpp.dumper.core.il2cpp.Metadata
+import dev.il2cpp.dumper.core.io.Utf8
 import dev.il2cpp.dumper.core.io.Utf8Writer
 import dev.il2cpp.dumper.core.outputs.Il2CppConstants.FIELD_ATTRIBUTE_LITERAL
 import dev.il2cpp.dumper.core.outputs.Il2CppConstants.FIELD_ATTRIBUTE_STATIC
@@ -23,6 +24,7 @@ import dev.il2cpp.dumper.core.utils.umin
 import dev.il2cpp.dumper.core.utils.ult
 import java.io.File
 import java.io.FileOutputStream
+import java.io.OutputStream
 import java.util.IdentityHashMap
 
 class ScriptMethod(var address: Long = 0, var name: String? = null, var signature: String? = null, var typeSignature: String? = null)
@@ -96,6 +98,37 @@ class StructInfo {
     val rgctxs = ArrayList<StructRGCTXInfo>()
 }
 
+/**
+ * Bounded-memory text spool: buffers appends and drains to a temp file in 64 KB
+ * chunks, so multi-megabyte header sections never become one giant in-memory string.
+ * Android heaps cap at ~192 MB; the previous StringBuilder growth (x1.5 char arrays)
+ * died with OOM on large games during "Generate struct…".
+ */
+private class TextSpool(file: File) : java.io.Closeable {
+    private val writer = Utf8Writer(FileOutputStream(file), 8192)
+    private val pending = StringBuilder()
+    private var closed = false
+
+    fun append(text: CharSequence): TextSpool {
+        pending.append(text)
+        if (pending.length >= 64 * 1024) drain()
+        return this
+    }
+
+    private fun drain() {
+        if (pending.isEmpty()) return
+        writer.append(pending)
+        pending.setLength(0)
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        drain()
+        writer.close()
+    }
+}
+
 /** Port of StructGenerator.cs: writes script.json, stringliteral.json and il2cpp.h */
 class StructGenerator(private val executor: Il2CppExecutor, private val logger: DumpLogger = DumpLogger.NONE) {
     private val metadata: Metadata = executor.metadata
@@ -109,8 +142,8 @@ class StructGenerator(private val executor: Il2CppExecutor, private val logger: 
     private val genericClassStructNameDic = HashMap<Long, String>()
     private val nameGenericClassDic = HashMap<String, Il2CppType>()
     private val genericClassList = ArrayList<Long>()
-    private val arrayClassHeader = StringBuilder()
-    private val methodInfoHeader = StringBuilder()
+    private lateinit var arrayClassHeader: TextSpool
+    private lateinit var methodInfoHeader: TextSpool
     private val methodInfoCache = HashSet<Long>()
 
     /** Exposed for the in-app tools (string literal search). */
@@ -120,8 +153,25 @@ class StructGenerator(private val executor: Il2CppExecutor, private val logger: 
     private fun structName(typeDef: Il2CppTypeDefinition): String =
         structNameDic[typeDef] ?: throw NoSuchElementException("The given key was not present in the dictionary.")
 
+    /** Streams a spool temp file into [out] without materializing it in memory. */
+    private fun copyRaw(file: File, out: OutputStream) {
+        if (!file.exists()) return
+        val buf = ByteArray(64 * 1024)
+        file.inputStream().use { input ->
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                out.write(buf, 0, n)
+            }
+        }
+    }
+
     fun writeScript(outputDir: File, progress: DumpProgress = DumpProgress.NONE) {
         val json = ScriptJson()
+        val arraySpoolFile = File(outputDir, ".array-classes.tmp")
+        val methodSpoolFile = File(outputDir, ".method-info.tmp")
+        arrayClassHeader = TextSpool(arraySpoolFile)
+        methodInfoHeader = TextSpool(methodSpoolFile)
         // unique names
         for (imageDef in metadata.imageDefs) {
             val imageName = metadata.getStringFromIndex(imageDef.nameIndex)
@@ -364,6 +414,8 @@ class StructGenerator(private val executor: Il2CppExecutor, private val logger: 
             addGenericClassStruct(genericClassList[i])
             i++
         }
+        arrayClassHeader.close()
+        methodInfoHeader.close()
         for (info in structInfoList) structInfoWithStructName.putIfAbsent(info.typeName + "_o", info)
         val header = when (il2Cpp.version) {
             22.0 -> HeaderConstants.HeaderV22
@@ -374,24 +426,32 @@ class StructGenerator(private val executor: Il2CppExecutor, private val logger: 
             29.0, 29.1, 31.0 -> HeaderConstants.HeaderV29
             else -> {
                 logger.log("WARNING: This il2cpp version [${Il2Cpp.fmtVersion(il2Cpp.version)}] does not support generating .h files")
+                arraySpoolFile.delete()
+                methodSpoolFile.delete()
                 return
             }
         }
         val headerFile = File(outputDir, "il2cpp.h")
         try {
-            Utf8Writer(FileOutputStream(headerFile)).use { out ->
-                out.write(HeaderConstants.GenericHeader)
-                out.write(header)
+            FileOutputStream(headerFile).use { fos ->
+                fos.write(Utf8.encode(HeaderConstants.GenericHeader))
+                fos.write(Utf8.encode(header))
+                val out = Utf8Writer(fos, 1 shl 16)
                 for (info in structInfoList) {
                     progress.checkCancelled()
                     out.append(recursionStructInfo(info))
                 }
-                out.append(arrayClassHeader)
-                out.append(methodInfoHeader)
+                out.flush()
+                copyRaw(arraySpoolFile, fos)
+                copyRaw(methodSpoolFile, fos)
+                out.close()
             }
         } catch (e: Exception) {
             headerFile.delete()
             throw e
+        } finally {
+            arraySpoolFile.delete()
+            methodSpoolFile.delete()
         }
     }
 

@@ -182,7 +182,7 @@ private fun EmptyDumps() {
             Icon(Icons.Rounded.Memory, null, modifier = Modifier.size(40.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(10.dp))
             Text("No dumps yet", style = MaterialTheme.typography.titleMedium)
-            Text("Pick a game above to create your first dump.", style = MaterialTheme.typography.bodyMedium,
+            Text("Pick a game above to start.", style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }

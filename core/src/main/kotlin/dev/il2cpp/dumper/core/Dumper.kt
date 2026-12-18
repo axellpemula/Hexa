@@ -16,10 +16,13 @@ import dev.il2cpp.dumper.core.formats.PE
 import dev.il2cpp.dumper.core.formats.WebAssembly
 import dev.il2cpp.dumper.core.il2cpp.Il2Cpp
 import dev.il2cpp.dumper.core.il2cpp.Metadata
+import dev.il2cpp.dumper.core.io.Utf8Writer
+import dev.il2cpp.dumper.core.outputs.dummydll.DummyDllGenerator
 import dev.il2cpp.dumper.core.outputs.Il2CppDecompiler
 import dev.il2cpp.dumper.core.outputs.StructGenerator
 import dev.il2cpp.dumper.core.utils.Il2CppExecutor
 import java.io.File
+import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -34,6 +37,9 @@ interface DumpInteraction {
 
     /** Called when auto search fails. Return (CodeRegistration, MetadataRegistration) or null to abort. */
     fun askRegistrations(): Pair<Long, Long>? = null
+
+    /** Manual registrations supplied up front (both non-zero). Skips auto search when present. */
+    fun manualRegistrations(): Pair<Long, Long>? = null
 
     /** Mach-O FAT: choose architecture index. Default prefers 64-bit. */
     fun chooseFatArch(fats: Array<Fat>): Int = fats.indexOfFirst { it.magic == 0xFEEDFACFL }.coerceAtLeast(0)
@@ -127,16 +133,22 @@ class Dumper(
         progress.onProgress("searching", -1f)
         logger.log("Searching...")
         try {
-            val methodCount = metadata.methodDefs.count { it.methodIndex >= 0 }
-            var flag = il2Cpp.plusSearch(methodCount, metadata.typeDefs.size, metadata.imageDefs.size)
-            progress.checkCancelled()
-            if (!flag) flag = il2Cpp.search()
-            if (!flag) flag = il2Cpp.symbolSearch()
-            if (!flag) {
-                logger.log("ERROR: Can't use auto mode to process file, try manual mode.")
-                val regs = interaction.askRegistrations()
-                    ?: throw DumpException("ERROR: Can't use auto mode to process file, try manual mode.")
-                il2Cpp.init(regs.first, regs.second)
+            val manual = interaction.manualRegistrations()
+            if (manual != null) {
+                logger.log("Using manual CodeRegistration 0x${java.lang.Long.toHexString(manual.first)} / MetadataRegistration 0x${java.lang.Long.toHexString(manual.second)}")
+                il2Cpp.init(manual.first, manual.second)
+            } else {
+                val methodCount = metadata.methodDefs.count { it.methodIndex >= 0 }
+                var flag = il2Cpp.plusSearch(methodCount, metadata.typeDefs.size, metadata.imageDefs.size)
+                progress.checkCancelled()
+                if (!flag) flag = il2Cpp.search()
+                if (!flag) flag = il2Cpp.symbolSearch()
+                if (!flag) {
+                    logger.log("ERROR: Can't use auto mode to process file, try manual mode.")
+                    val regs = interaction.askRegistrations()
+                        ?: throw DumpException("ERROR: Can't use auto mode to process file, try manual mode.")
+                    il2Cpp.init(regs.first, regs.second)
+                }
             }
             if (il2Cpp.version >= 27 && il2Cpp.isDumped) {
                 val typeDef = metadata.typeDefs[0]
@@ -216,11 +228,21 @@ class Dumper(
             index = DumpIndex(info, metadata.imageDefs.map { metadata.getStringFromIndex(it.nameIndex) }, decompiler.typeEntries, strings)
             index.save(File(outputDir, DumpIndex.FILE_NAME))
             if (config.generateOffsetsHeader) {
-                File(outputDir, "offsets.h").writeText(CodeGen.offsetsHeader(index, index.types))
+                Utf8Writer(FileOutputStream(File(outputDir, "offsets.h"))).use { out ->
+                    CodeGen.offsetsHeader(index, index.types, true, out)
+                }
             }
         }
         if (config.copyScripts) {
             copyScripts(outputDir)
+        }
+        if (config.generateDummyDll) {
+            progress.onProgress("dummydll", -1f)
+            runCatching {
+                DummyDllGenerator(metadata, il2Cpp, executor).generate(outputDir) { message ->
+                    progress.onProgress(message, -1f)
+                }
+            }.onFailure { progress.onProgress("DummyDll skipped: ${it.message}", -1f) }
         }
         val files = outputDir.listFiles()?.filter { it.isFile }?.sortedBy { it.name } ?: emptyList()
         return DumpResult(
@@ -259,7 +281,6 @@ class Dumper(
             "ida.py", "ida_py3.py", "ida_with_struct.py", "ida_with_struct_py3.py",
             "ghidra.py", "ghidra_wasm.py", "ghidra_with_struct.py", "il2cpp_header_to_ghidra.py",
             "il2cpp_header_to_binja.py", "hopper-py3.py",
-            "Il2CppBinaryNinja/__init__.py", "Il2CppBinaryNinja/plugin.json",
         )
 
         /**

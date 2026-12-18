@@ -70,6 +70,20 @@ class ApkInspectorTest {
     }
 
     @Test
+    fun findsMetadataInsideObbArchive() {
+        val obb = zip(listOf(
+            Triple("assets/bin/Data/Managed/Metadata/global-metadata.dat", metadataHead, false),
+            Triple("assets/bin/Data/globalgamemanagers", "xxxx\u0000\u00002019.4.40f1\u0000".toByteArray(), false),
+        ))
+        val file = Files.createTempFile("main", ".obb").toFile()
+        file.writeBytes(obb)
+        val r = ApkInspector.scan(file)
+        assertEquals(29, r.bestMetadata()!!.version)
+        assertEquals("2019.4.40f1", r.unityVersion)
+        file.delete()
+    }
+
+    @Test
     fun findsRenamedMetadataByMagic() {
         val apk = zip(listOf(
             Triple("lib/armeabi-v7a/libil2cpp.so", ByteArray(100), false),
