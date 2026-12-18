@@ -94,8 +94,9 @@ fun SettingsScreen(vm: MainViewModel) {
 
             item { Group("Extra outputs") }
             item { Toggle("Generate il2cpp.h + script.json", "structs for IDA / Ghidra / Binary Ninja", s.generateStruct) { vm.updateSettings { it.copy(generateStruct = !it.generateStruct) } } }
-            item { Toggle("Copy disassembler scripts", "ida.py, ghidra.py, Il2CppBinaryNinja…", s.generateScripts) { vm.updateSettings { it.copy(generateScripts = !it.generateScripts) } } }
+            item { Toggle("Copy disassembler scripts", "ida.py, ghidra.py, hopper…", s.generateScripts) { vm.updateSettings { it.copy(generateScripts = !it.generateScripts) } } }
             item { Toggle("Generate offsets.h", "C++ offsets header for all methods", s.generateOffsets) { vm.updateSettings { it.copy(generateOffsets = !it.generateOffsets) } } }
+            item { Toggle("Generate dummy DLLs", "per-image .dll for browsing in dnSpy", s.generateDummyDll) { vm.updateSettings { it.copy(generateDummyDll = !it.generateDummyDll) } } }
 
             item { Group("Advanced") }
             item { Toggle("Force IL2CPP version", "Use a fixed version instead of the detected one", s.forceVersionOn) {

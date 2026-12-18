@@ -19,6 +19,8 @@ data class Config(
     val generateIndex: Boolean = true,
     /** Copy IDA / Ghidra / Binary Ninja helper scripts next to script.json. */
     val copyScripts: Boolean = true,
+    /** Write per-image dummy .dll files (DummyDll/) for browsing in dnSpy. */
+    val generateDummyDll: Boolean = false,
     /** Generate frida-il2cpp offsets + C++ offsets header for all methods. */
     val generateOffsetsHeader: Boolean = true,
     /** Base address of a memory dump (0 = not a memory dump / continue as normal file). */

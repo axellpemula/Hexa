@@ -26,6 +26,7 @@ data class AppSettings(
     val generateStruct: Boolean = true,
     val generateScripts: Boolean = true,
     val generateOffsets: Boolean = true,
+    val generateDummyDll: Boolean = false,
     // Advanced controls (hard games)
     val forceVersionOn: Boolean = false,
     val forceVersion: String = "24.3",
@@ -54,6 +55,7 @@ class SettingsRepository(private val context: Context) {
         val generateStruct = booleanPreferencesKey("generate_struct")
         val generateScripts = booleanPreferencesKey("generate_scripts")
         val generateOffsets = booleanPreferencesKey("generate_offsets")
+        val generateDummyDll = booleanPreferencesKey("generate_dummy_dll")
         val forceVersionOn = booleanPreferencesKey("force_version_on")
         val forceVersion = stringPreferencesKey("force_version")
         val memoryDump = booleanPreferencesKey("memory_dump")
@@ -77,6 +79,7 @@ class SettingsRepository(private val context: Context) {
         generateStruct = p[Keys.generateStruct] ?: true,
         generateScripts = p[Keys.generateScripts] ?: true,
         generateOffsets = p[Keys.generateOffsets] ?: true,
+        generateDummyDll = p[Keys.generateDummyDll] ?: false,
         forceVersionOn = p[Keys.forceVersionOn] ?: false,
         forceVersion = p[Keys.forceVersion] ?: "24.3",
         memoryDump = p[Keys.memoryDump] ?: false,
@@ -104,6 +107,7 @@ class SettingsRepository(private val context: Context) {
             p[Keys.generateStruct] = n.generateStruct
             p[Keys.generateScripts] = n.generateScripts
             p[Keys.generateOffsets] = n.generateOffsets
+            p[Keys.generateDummyDll] = n.generateDummyDll
             p[Keys.forceVersionOn] = n.forceVersionOn
             p[Keys.forceVersion] = n.forceVersion
             p[Keys.memoryDump] = n.memoryDump
@@ -132,6 +136,7 @@ fun AppSettings.toDumpConfig() = dev.il2cpp.dumper.core.Config(
     generateIndex = true,
     copyScripts = generateScripts,
     generateOffsetsHeader = generateOffsets,
+    generateDummyDll = generateDummyDll,
     forceIl2CppVersion = forceVersionOn,
     forceVersion = forceVersion.toDoubleOrNull() ?: 24.3,
     forceDump = memoryDump,

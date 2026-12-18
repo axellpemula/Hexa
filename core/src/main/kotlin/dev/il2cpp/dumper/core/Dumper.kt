@@ -17,6 +17,7 @@ import dev.il2cpp.dumper.core.formats.WebAssembly
 import dev.il2cpp.dumper.core.il2cpp.Il2Cpp
 import dev.il2cpp.dumper.core.il2cpp.Metadata
 import dev.il2cpp.dumper.core.io.Utf8Writer
+import dev.il2cpp.dumper.core.outputs.dummydll.DummyDllGenerator
 import dev.il2cpp.dumper.core.outputs.Il2CppDecompiler
 import dev.il2cpp.dumper.core.outputs.StructGenerator
 import dev.il2cpp.dumper.core.utils.Il2CppExecutor
@@ -235,6 +236,14 @@ class Dumper(
         if (config.copyScripts) {
             copyScripts(outputDir)
         }
+        if (config.generateDummyDll) {
+            progress.onProgress("dummydll", -1f)
+            runCatching {
+                DummyDllGenerator(metadata, il2Cpp, executor).generate(outputDir) { message ->
+                    progress.onProgress(message, -1f)
+                }
+            }.onFailure { progress.onProgress("DummyDll skipped: ${it.message}", -1f) }
+        }
         val files = outputDir.listFiles()?.filter { it.isFile }?.sortedBy { it.name } ?: emptyList()
         return DumpResult(
             outputDir = outputDir,
@@ -272,7 +281,6 @@ class Dumper(
             "ida.py", "ida_py3.py", "ida_with_struct.py", "ida_with_struct_py3.py",
             "ghidra.py", "ghidra_wasm.py", "ghidra_with_struct.py", "il2cpp_header_to_ghidra.py",
             "il2cpp_header_to_binja.py", "hopper-py3.py",
-            "Il2CppBinaryNinja/__init__.py", "Il2CppBinaryNinja/plugin.json",
         )
 
         /**

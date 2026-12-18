@@ -25,6 +25,7 @@ object SettingsPreset {
         o.put("GenerateStruct", s.generateStruct)
         o.put("GenerateScripts", s.generateScripts)
         o.put("GenerateOffsets", s.generateOffsets)
+        o.put("GenerateDummyDll", s.generateDummyDll)
         o.put("DumpBaseAddress", s.dumpBaseAddress)
         o.put("CodeRegistration", s.codeRegistration)
         o.put("MetadataRegistration", s.metadataRegistration)
@@ -47,6 +48,7 @@ object SettingsPreset {
             if (o.has("GenerateStruct")) { n = n.copy(generateStruct = o.optBoolean("GenerateStruct")) ; applied++ }
             if (o.has("GenerateScripts")) { n = n.copy(generateScripts = o.optBoolean("GenerateScripts")); applied++ }
             if (o.has("GenerateOffsets")) { n = n.copy(generateOffsets = o.optBoolean("GenerateOffsets")); applied++ }
+            if (o.has("GenerateDummyDll")) { n = n.copy(generateDummyDll = o.optBoolean("GenerateDummyDll")); applied++ }
             if (o.has("ForceIl2CppVersion")) { n = n.copy(forceVersionOn = o.optBoolean("ForceIl2CppVersion")); applied++ }
             if (o.has("ForceVersion")) { n = n.copy(forceVersion = o.opt("ForceVersion").toString()); applied++ }
             if (o.has("ForceDump")) { n = n.copy(memoryDump = o.optBoolean("ForceDump")); applied++ }
