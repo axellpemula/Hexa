@@ -8,8 +8,8 @@ package dev.il2cpp.dumper.core.outputs.dummydll
  * AssemblyRef, NestedClass, GenericParameter and GenericParameterConstraint
  * tables plus #Strings / #Blob / #GUID / #US heaps.
  *
- * Row layouts were verified byte-for-byte against the reference file
- * dotnet-engine/Libraries/Il2CppDummyDll.dll (Cecil-written, opens in dnSpy).
+ * Row layouts were verified byte-for-byte against a Cecil-written reference
+ * DLL that opens in dnSpy (removed with dotnet-engine; see git history).
  * All heap references are written as 4 bytes (HeapSizes = 0x07); index and coded
  * index widths are resolved from the final row counts at [finish] time.
  */

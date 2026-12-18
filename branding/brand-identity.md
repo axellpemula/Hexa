@@ -8,7 +8,6 @@
 - **Android namespace:** `com.hexa.dump`.
 - **Kotlin source package declarations:** masih `dev.il2cpp.dumper.app` secara internal; komponen manifest menunjuk nama kelas lengkap. Generated `R`/`BuildConfig` berada pada namespace `com.hexa.dump`.
 - **Debug/release application ID Kotlin:** keduanya `com.hexa.dump`.
-- **MAUI application ID:** `com.hexa.dump`
 
 `com.hexa.dump` adalah identifier teknis, bukan klaim bahwa nama merek sudah tersedia secara hukum. Periksa trademark/domain sebelum distribusi publik.
 
@@ -30,6 +29,5 @@ Tanda Hexa memakai bentuk heksagonal berlapis dengan ruang negatif yang mengisya
 - `hexa-foreground.png` / `hexa-icon.png` — raster hi-res untuk platform dan preview.
 - `hexa-lockup.svg` — wordmark + deskriptor pada latar graphite; mark-nya vektor, bukan bitmap tertanam.
 - `../app/src/main/res/drawable-nodpi/` — foreground/monochrome Android Kotlin.
-- `../dotnet-android/Resources/AppIcon/` — icon assets MAUI.
 
-Ikon Android di kedua target sudah diarahkan ke mark baru; identitas package/title diperbarui pada source MAUI dan Kotlin.
+Ikon Android sudah diarahkan ke mark baru; identitas package/title diperbarui pada source Kotlin.

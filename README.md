@@ -2,19 +2,15 @@
 
 Panduan bahasa Indonesia: [`PANDUAN_ID.md`](PANDUAN_ID.md).
 
-> **Active target: Kotlin.** The Kotlin/Compose app in `app/` (with the pure-JVM engine in `core/`) is the primary codebase again as of 2026-12-18 — the user's decision after evaluating a hybrid plan. The C#/.NET work stays in `dotnet-android/` and `dotnet-engine/` as a paused reference (the Mono.Cecil DummyDll exporter lives there and is parked for now). See [`IMPLEMENTATION_STATUS.md`](IMPLEMENTATION_STATUS.md).
+> **Active target: Kotlin.** The Kotlin/Compose app in `app/` (with the pure-JVM engine in `core/`) is the only codebase as of 2026-12-18 — the user's decision after evaluating a hybrid plan. The earlier C#/.NET variant (`dotnet-android/`, `dotnet-engine/`, `dotnet-android-tests/`) was removed from the repo on 2026-12-18; its history remains in git. See [`IMPLEMENTATION_STATUS.md`](IMPLEMENTATION_STATUS.md).
 
-An Android IL2CPP dumper project with a Kotlin/Compose primary app and a paused MAUI/.NET Android variant. The engine is adapted from [Perfare's Il2CppDumper](https://github.com/Perfare/Il2CppDumper) `6.7.46`. Neither implementation has been independently validated end-to-end against a real game sample in this workspace; see [`IMPLEMENTATION_STATUS.md`](IMPLEMENTATION_STATUS.md) and [`PC_PARITY.md`](PC_PARITY.md).
+An Android IL2CPP dumper project with a Kotlin/Compose app. The engine is adapted from [Perfare's Il2CppDumper](https://github.com/Perfare/Il2CppDumper) `6.7.46`. End-to-end dump against two real game samples passed on device (2026-12-18); other features still await device validation — see [`IMPLEMENTATION_STATUS.md`](IMPLEMENTATION_STATUS.md) and [`PC_PARITY.md`](PC_PARITY.md).
 
 ## Kotlin app (primary)
 
 `app/` is the Android application (Compose UI, foreground dump service, class browser, diff, Metadata Doctor) and `core/` is the pure Kotlin/JVM dumper engine, also runnable on desktop. The product identity is **Hexa**, Android application ID `com.hexa.dump`; visual assets and the palette rationale are in [`branding/brand-identity.md`](branding/brand-identity.md). **CI builds one signed debug APK (artifact `hexa-android-debug`), verified with `apksigner` and `aapt2` badging (launcher icon + activity present); it has not yet been validated on a device.**
 
 The GitHub Actions workflow is at the canonical GitHub path [`.github/workflows/build.yml`](.github/workflows/build.yml) (GitHub requires the `workflows` directory, plural). Push or open a pull request against `main`/`master`, or run it manually from Actions. It runs the `:core` tests, builds the debug APK, verifies the signature and icon, uploads `hexa-android-debug` as the single workflow artifact, and on failure surfaces compiler errors as annotations.
-
-## .NET MAUI variant (paused)
-
-`dotnet-android/` holds the MAUI UI and `dotnet-engine/` the C# dumper and Mono.Cecil DummyDll exporter. It previously built a debug APK in GitHub Actions; the workflow now targets the Kotlin app instead. Raw-pair and archive/split input, advanced dump controls, Metadata Doctor, dump history, config import/export, and ZIP shipping exist in its source. DummyDll development is parked here until it is picked up again.
 
 ## Kotlin reference app: existing feature inventory
 
@@ -28,8 +24,9 @@ The following inventory describes the primary `app/` Kotlin implementation.
     and even when the metadata was **renamed** (located by magic).
   * **Raw files** – a `libil2cpp.so` + `global-metadata.dat` pair, including memory dumps.
 * **Kotlin reference outputs:** `dump.cs`, `il2cpp.h`, `script.json`, `stringliteral.json`, plus
-  the `ida*.py`, `ghidra*.py` and `Il2CppBinaryNinja` scripts. DummyDll is implemented in the
-  MAUI engine source but still awaits real-sample validation; see [`PC_PARITY.md`](PC_PARITY.md).
+  the `ida*.py` and `ghidra*.py` scripts. DummyDll (Fase 1 + Fase 2: interfaces, properties,
+  attributes, constants, generics) is implemented in Kotlin; its Fase 2 output still awaits dnSpy
+  validation; see [`PC_PARITY.md`](PC_PARITY.md).
 * Runs in a **foreground service** so large games keep dumping when you leave the app, with a
   live progress + log screen using the expressive **loading indicator**.
 
@@ -43,7 +40,7 @@ The following inventory describes the primary `app/` Kotlin implementation.
 | **Android packed relocations (APS2)** | Applies `DT_ANDROID_REL(A)` packed relocations that many modern `libil2cpp.so` builds use — files the original tool mis-reads are handled correctly. |
 | **Structured index** | Every dump also produces a compact `index.i2dx` that powers the browser, search, diff and code-gen instantly without re-parsing. |
 | **Metadata inspector** | Validates `global-metadata.dat`, reports version, section sizes and truncation before you dump. |
-| **Memory-dump support (Kotlin reference)** | The Kotlin core accepts a dumped `libil2cpp.so`; the MAUI source also exposes dump base address and pointer-mode controls, pending Android build/runtime validation. |
+| **Memory-dump support** | The Kotlin core accepts a dumped `libil2cpp.so`; dump base address and pointer-mode controls live in Settings → Advanced. |
 | **Material 3 Expressive UI** | Dynamic color (Android 12+), expressive motion & shapes, edge-to-edge, light/dark. |
 
 ## Project layout
@@ -57,10 +54,7 @@ Il2CppDumperDroid/
 │   ├── …/core/outputs       dump.cs / il2cpp.h / script.json writers
 │   ├── …/core/extra         APK/ZIP reader, code generators, diff, search, index
 │   └── …/core/cli           Desktop CLI (`./gradlew :core:run`)
-├── app/                     Kotlin/Compose app retained as migration reference
-├── dotnet-engine/           C# IL2CPP engine and DummyDll exporter
-├── dotnet-android/          Active MAUI Android application target
-├── dotnet-android-tests/    Synthetic archive/Metadata Doctor smoke tests
+├── app/                     Kotlin/Compose Android app
 └── .github/workflows/       GitHub Actions Android build workflow
 ```
 
@@ -92,21 +86,6 @@ IL2CPP_SAMPLES=/path/to/samples ./gradlew :core:test
 ```
 
 `compileSdk`/`targetSdk` is 37, `minSdk` is 26 (Android 8.0). Installed-app discovery requests broad package visibility; APK and raw-file workflows use Android's document picker. The app does not upload selected files. For Play Store distribution, review whether the installed-app scanner and `QUERY_ALL_PACKAGES` permission are justified by the store policy.
-
-## Building the MAUI/.NET Android target
-
-The recommended CI build is `.github/workflows/build.yml`. Locally, install .NET SDK 10, the `maui-android` workload, JDK 21, and Android platform/build tools 36, then run:
-
-```bash
-dotnet workload install maui-android
-dotnet run --project dotnet-android-tests/ArchiveResolver.Tests.csproj --configuration Release
-dotnet publish dotnet-android/Dumper.Mobile.csproj \\
-  --configuration Debug --framework net10.0-android \\
-  -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME" \\
-  -p:AndroidPackageFormat=apk
-```
-
-The workflow currently uploads a debug APK; it is not a signed release package. Do not commit signing keys or secrets. See `IMPLEMENTATION_STATUS.md` for the exact verification state.
 
 ## Verification
 

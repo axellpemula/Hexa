@@ -10,8 +10,8 @@ import org.junit.Test
  * in-test ECMA-335 reader — the same parse path dnSpy performs — to pin down the
  * PE/CLI container, table rows, list columns and signature bytes.
  *
- * Layouts were cross-checked against dotnet-engine/Libraries/Il2CppDummyDll.dll
- * (a Cecil-written file that opens in dnSpy).
+ * Layouts were cross-checked against a Cecil-written reference DLL that opens
+ * in dnSpy (removed with dotnet-engine; see git history).
  */
 class DummyDllWriterTest {
 
