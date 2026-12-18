@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hexa.dump.BuildConfig
+import dev.il2cpp.dumper.app.data.SettingsPreset
 import dev.il2cpp.dumper.app.data.ThemeMode
 import dev.il2cpp.dumper.app.ui.MainViewModel
 
@@ -207,6 +208,51 @@ fun SettingsScreen(vm: MainViewModel) {
                         TextButton(onClick = { saveLocation("") }) { Text("Reset") }
                     }
                     TextButton(onClick = { picker.launch(null) }) { Text("Choose…") }
+                }
+            }
+
+            item { Group("Preset") }
+            item {
+                val context = LocalContext.current
+                var presetMsg by remember { mutableStateOf<String?>(null) }
+                val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+                    if (uri == null) return@rememberLauncherForActivityResult
+                    val ok = runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(SettingsPreset.export(s).toByteArray(Charsets.UTF_8))
+                        } ?: error("no stream")
+                    }.isSuccess
+                    presetMsg = if (ok) "Config saved" else "Couldn't write the file"
+                }
+                val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                    if (uri == null) return@rememberLauncherForActivityResult
+                    val transform = runCatching {
+                        val text = context.contentResolver.openInputStream(uri)?.use { it.readBytes().decodeToString() }
+                            ?: error("no stream")
+                        SettingsPreset.parse(text) ?: error("unrecognised")
+                    }.getOrNull()
+                    if (transform != null) {
+                        vm.updateSettings(transform)
+                        presetMsg = "Config loaded"
+                    } else {
+                        presetMsg = "That file isn't a Hexa config.json"
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Dump options preset", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            presetMsg ?: "Share or load a config.json",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    TextButton(onClick = { exporter.launch("hexa-config.json") }) { Text("Export") }
+                    TextButton(onClick = {
+                        importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+                    }) { Text("Import") }
                 }
             }
 
