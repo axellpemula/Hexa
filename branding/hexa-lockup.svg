@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="250" viewBox="0 0 760 250" role="img" aria-labelledby="title desc">
+<title id="title">Hexa — IL2CPP Dumper</title><desc id="desc">Custom geometric Hexa mark and wordmark in chartreuse and warm ivory on graphite.</desc>
+<rect width="760" height="250" rx="22" fill="#171A18"/>
+<g transform="translate(28 28) scale(0.189453125)">
+<path fill="#CFF34C" fill-rule="evenodd" d="M453,724 L448,728 L432,786 L454,772Z M236,620 L250,683 L429,785 L411,721Z M237,452 L236,599 L438,716 L609,614 L608,487 L545,450 L506,449 L423,499 L422,624 L351,622 L351,383Z M578,235 L423,342 L423,443 L514,391 L601,391 L671,432 L674,642 L787,572 L786,351 L589,235Z M568,235 L470,235 L357,305 L407,334Z"/>
+<path fill="#E6E2CF" fill-rule="evenodd" d="M608,636 L496,703 L483,751 L588,687Z"/>
+</g>
+<text x="268" y="130" fill="#F0F0E8" font-family="Inter, Avenir Next, Arial, sans-serif" font-size="78" font-weight="650" letter-spacing="-2">Hexa</text>
+<text x="274" y="177" fill="#CFF34C" font-family="Inter, Avenir Next, Arial, sans-serif" font-size="17" font-weight="600" letter-spacing="4">IL2CPP DUMPER</text>
+</svg>
