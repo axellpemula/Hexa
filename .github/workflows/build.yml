@@ -68,7 +68,7 @@ jobs:
         if: failure()
         run: |
           if [ -f build.log ]; then
-            matches="$(grep -E "^e: |error:|FAILURE:|What went wrong|FAILED|Caused by:|Execution failed for task" build.log | sed 's/^ *//' | awk '!seen[$0]++' | head -20 || true)"
+            matches="$(grep -E "^e: |error:|FAILURE:|What went wrong|FAILED|Caused by:|Execution failed for task|java\.lang\.[A-Za-z]+(Exception|Error) at" build.log | sed 's/^ *//' | awk '!seen[$0]++' | head -20 || true)"
             if [ -n "$matches" ]; then
               printf '%s\n' "$matches" | while IFS= read -r line; do
                 echo "::error::$line"

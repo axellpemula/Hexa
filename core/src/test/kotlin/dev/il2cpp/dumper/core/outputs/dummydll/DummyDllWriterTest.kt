@@ -320,7 +320,7 @@ class DummyDllWriterTest {
     fun compressedIntFollowsEcmaEncoding() {
         assertArrayEquals(byteArrayOf(0x00), compressedInt(0))
         assertArrayEquals(byteArrayOf(0x7F), compressedInt(0x7F))
-        assertArrayEquals(byteArrayOf(0x80.toByte(), 0x00), compressedInt(0x80))
+        assertArrayEquals(byteArrayOf(0x80.toByte(), 0x80.toByte()), compressedInt(0x80))
         assertArrayEquals(byteArrayOf(0xBF.toByte(), 0xFF.toByte()), compressedInt(0x3FFF))
         assertArrayEquals(
             byteArrayOf(0xC0.toByte(), 0x00, 0x40, 0x00),

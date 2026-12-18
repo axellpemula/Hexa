@@ -287,7 +287,7 @@ internal class CliBuilder {
         val presentIds = tableIds.filterIndexed { i, _ -> rowCounts[i] > 0 }
         val presentCounts = rowCounts.filter { it > 0 }
 
-        var tablesSize = 24
+        var tablesSize = 24 + 4 * presentIds.size // fixed header + row counts
         for (i in presentIds.indices) tablesSize += tableSize(presentIds[i]) * presentCounts[i]
         val tablesPad = (4 - tablesSize % 4) % 4
         tablesSize += tablesPad
