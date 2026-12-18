@@ -38,14 +38,21 @@ jobs:
           key: gradle-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', '**/*.gradle.kts') }}
           restore-keys: gradle-${{ runner.os }}-
 
-      - name: Build debug APK (core tests + assembleDebug)
+      # Debug stays one signed APK; release is signed with the committed
+      # keystore (signing/hexa-release.p12) for update continuity.
+      - name: Build APKs (core tests + assembleDebug + assembleRelease)
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ github.workspace }}/signing/hexa-release.p12
+          ANDROID_KEYSTORE_PASSWORD: hexa-release
+          ANDROID_KEY_ALIAS: hexa
+          ANDROID_KEY_PASSWORD: hexa-release
         run: |
           set -o pipefail
           chmod +x gradlew
-          ./gradlew :core:test :app:assembleDebug --no-daemon 2>&1 | tee build.log
+          ./gradlew :core:test :app:assembleDebug :app:assembleRelease --no-daemon 2>&1 | tee build.log
 
-      # One signed APK only: prove the debug signature and that the
-      # launcher icon resources actually resolved into the package.
+      # Prove the debug signature and that the launcher icon resources
+      # actually resolved into the package.
       - name: Verify APK signature and launcher icon
         run: |
           APK=app/build/outputs/apk/debug/app-debug.apk
@@ -80,3 +87,20 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Verify release APK signature and badging
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          BT="$(ls -d "$ANDROID_SDK_ROOT"/build-tools/* | sort -V | tail -n 1)"
+          "$BT/apksigner" verify --print-certs "$APK"
+          "$BT/aapt2" dump badging "$APK" | tee badging-release.log
+          grep -q "launchable-activity" badging-release.log
+          grep -q "application-icon" badging-release.log
+
+      - name: Upload signed release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: hexa-android-release
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
