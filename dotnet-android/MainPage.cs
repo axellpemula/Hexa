@@ -247,7 +247,11 @@ public sealed class MainPage : ContentPage
         }
     }
 
-    private void CancelDump() => _dumpCts?.Cancel();
+    private Task CancelDump()
+    {
+        _dumpCts?.Cancel();
+        return Task.CompletedTask;
+    }
 
     private Config CurrentConfig() => new()
     {
