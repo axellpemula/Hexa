@@ -30,7 +30,7 @@ internal fun compressedInt(value: Int): ByteArray = when {
  * Used by custom attribute blobs (ECMA-335 II.23.3).
  */
 internal fun serString(value: String?): ByteArray {
-    if (value == null) return byteArrayOf(0xFF)
+    if (value == null) return byteArrayOf(0xFF.toByte())
     val utf8 = value.toByteArray(Charsets.UTF_8)
     return compressedInt(utf8.size) + utf8
 }
@@ -331,6 +331,8 @@ internal class CliBuilder {
     fun customAttribute(parentCoded: Int, typeCoded: Int, value: ByteArray) {
         customAttributeRows.add(CustomAttributeRow(parentCoded, typeCoded, blob.add(value)))
     }
+
+    fun propertyCount() = propertyRows.size
 
     fun propertyMap(parentRid: Int, propertyListRid: Int) {
         propertyMapRows.add(PropertyMapRow(parentRid, propertyListRid))

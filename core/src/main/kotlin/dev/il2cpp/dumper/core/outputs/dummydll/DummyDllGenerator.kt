@@ -550,9 +550,9 @@ internal class DummyDllGenerator(
         private fun ctorTypeCoded(ctorGlobalIdx: Int): Int? {
             val methodDef = metadata.methodDefs.getOrNull(ctorGlobalIdx) ?: return null
             methodLocalRid[ctorGlobalIdx]?.let { return (it shl 3) or 2 }
-            val declaring = methodDef.declaringType
+            val declaring = metadata.typeDefs.getOrNull(methodDef.declaringType) ?: return null
             if (declaring !in typeDefIndexByIdentity) return null
-            val typeRefRid = typeRefRid(declaring)
+            val typeRefRid = typeRefRid(methodDef.declaringType)
             val signature = methodSignatureOf(methodDef)
             val memberRefRid = memberRefCache.getOrPut(ctorGlobalIdx) {
                 b.memberRef(str(methodDef.nameIndex), (typeRefRid shl 3) or 1, signature)
@@ -618,7 +618,7 @@ internal class DummyDllGenerator(
                 declared.type == Il2CppTypeEnum.STRING -> {
                     val v = bv.value
                     when {
-                        v == null -> byteArrayOf(0xFF)
+                        v == null -> byteArrayOf(0xFF.toByte())
                         v is String -> serString(v)
                         else -> null
                     }
@@ -673,7 +673,7 @@ internal class DummyDllGenerator(
                     val v = bv.value
                     out.raw(
                         when {
-                            v == null -> byteArrayOf(0xFF)
+                            v == null -> byteArrayOf(0xFF.toByte())
                             v is String -> serString(v)
                             else -> return null
                         },
