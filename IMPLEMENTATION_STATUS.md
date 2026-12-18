@@ -20,7 +20,7 @@
 - **Pembatasan input:** salinan arsip dan ekstraksi entry dibatasi ukuran dan jumlah entri untuk membatasi konsumsi sumber daya.
 - **Progress/cancel:** log runner kini menjadi status tahap, dan ada tombol cancel dengan cancellation checks di batas tahap utama. Operasi pencarian registration/dekompilasi di dalam engine belum interruptible; ini bukan pembatalan segera/foreground worker.
 - **Metadata Doctor:** engine .NET menyediakan klasifikasi metadata, entropy/marker, serta pemulihan terbatas (header/magic/version, single-byte atau repeating XOR) yang hanya diterima jika parser engine memvalidasi hasil. UI dapat menganalisis metadata dan memilih salinan recovered; analisis dibatasi 128 MiB, sedangkan probing recovery dibatasi input 16 MiB untuk menghindari alokasi berulang besar.
-- **Dump history dasar:** completed dump diberi manifest lokal dan tampil dalam daftar 30 hasil terbaru, dengan ekspor ZIP per item. Belum ada detail screen, viewer, pencarian, browser class, atau penghapusan dari UI.
+- **Dump history lengkap (2026-12-18):** daftar + detail dump, viewer file, pencarian, Class Browser, diff antar dump, dan penghapusan sudah ada di UI Kotlin; ekspor tetap via share sheet.
 - **Sudah ada di MAUI:** pasangan file mentah, konfigurasi, kontrol lanjutan, input manual, memory dump/FAT index, ekspor output ZIP, dan generator script/DummyDll tersedia pada source.
 - **Kontrol lanjutan + memory dump + lokasi output (2026-12-18):** Settings kini memuat paksa versi IL2CPP, mode memory dump (alamat basis hex + no redirected pointer), dan registrasi manual CodeRegistration/MetadataRegistration (dipakai sebelum pencarian otomatis bila diisi; fallback saat auto gagal). Lokasi output kini pindahan root nyata: pilih folder lewat SAF (izin All files access di Android 11+, WRITE_EXTERNAL_STORAGE di Android 10-), dump yang sudah ada ikut dipindah, dan riwayat/Class Browser/Viewer membaca dari folder tersebut; default tetap data aplikasi tanpa izin apa pun. Pemilihan folder diverifikasi dengan probe tulis nyata (bukan sekadar cek keberadaan folder), `newDumpDir` gagal dengan pesan jelas bila izin kurang, dan `requestLegacyExternalStorage` dipasang untuk Android 10.
 - **GitHub Actions:** workflow `.github/workflows/build.yml` menjalankan smoke tests, memasang .NET MAUI Android workload, membangun APK debug, dan mengunggah artifact `hexa-android-debug`.
@@ -28,16 +28,16 @@
 
 ## Belum dimigrasikan / masih gap
 
-- History hanya daftar/ekspor; detail dump, viewer, pencarian serta Class Browser belum dimigrasikan.
-- Metadata diff dan pengalaman Apps/install scan dari UI Kotlin.
-- Pemilihan folder output langsung; saat ini share ZIP.
-- Progress foreground tahan background dan pembatalan di tengah kerja CPU-heavy.
-- Fixture nyata IL2CPP untuk DummyDll, memory dump, manual registration, FAT Mach-O, metadata rename dan split/OBB.
-- Validasi runtime Android dan bundling asset scripts.
+- **DummyDll:** generator + penulis file assembly .NET di Kotlin belum ada; rencana Fase 1-3 (penulis PE/CLI inti → property/generics/nested → validasi dnSpy) menunggu persetujuan mulai.
+- Fixture sampel game nyata untuk memory dump dan mode registrasi manual (fiturnya sudah ada di Settings → Advanced, belum diuji dengan sampel sungguhan).
+- Validasi preset config.json lintas PC (impor dari config.json PC) dan artifact release di device — keduanya baru masuk build.
+- Fixture lain yang sudah tercakup sintetis per 2026-12-18: FAT Mach-O (MachoFatTest), OBB (ApkInspectorTest), metadata rename, split/XAPK, APK biasa, klasifikasi MetadataDoctor.
 
 ## Hasil build dan pengujian terkini
 
 **Kotlin (utama):**
+- Batch 4 fitur (2026-12-18, run [50272775403](https://github.com/axellpemula/Hexa/actions/runs/50272775403)) hijau: preset config.json export/import di Settings (kunci PascalCase ala PC Il2CppDumper), fixture test FAT Mach-O + OBB, dan artifact **release signed** (`hexa-android-release`, apksigner + badging terverifikasi) dari keystore committed `signing/hexa-release.p12` — R8 dimatikan di release karena belum ada loop uji runtime. Catatan: install release di atas debug butuh uninstall dulu (signature berbeda); token agent tidak punya akses kelola secrets (403), sehingga keystore di-commit — pindah ke repo secrets bila diinginkan.
+- Validasi device oleh user (2026-12-18): dump end-to-end 2 game nyata lolos setelah fix OOM (spool header + largeHeap + offsets streaming), lokasi output pindah root berfungsi (probe tulis + pesan error jelas); preset dan artifact release masih menunggu uji device.
 - CI hijau: run [50246575685](https://github.com/axellpemula/Hexa/actions/runs/50246575685) (ubuntu-24.04, JDK 21, AGP 9.4.1, Gradle 9.8.0) menjalankan `:core:test` lalu `:app:assembleDebug`, memverifikasi signature (`apksigner verify`) dan icon launcher + aktivitas (`aapt2 badging`), dan mengunggah satu artifact `hexa-android-debug` — total 3m13s, tanpa warning kode aplikasi. Satu error kompilasi diperbaiki agar lolos: cabang raw-pair di `DumpEngine.prepare` tidak melakukan `return` (bug nyata — pemilihan pasangan file mentah tidak akan berfungsi).
 - `gradlew` tadinya mode 100644 (tidak executable) — dikembalikan ke 100755 agar wrapper jalan di CI dan terminal.
 - Test `core` bergantung fixture memakai `assumeTrue` dan dilewati tanpa sample; test synthetic jalan penuh.
