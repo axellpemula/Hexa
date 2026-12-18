@@ -126,10 +126,10 @@ public sealed class MainPage : ContentPage
             using var buffer = new MemoryStream();
             await CopyBoundedAsync(source, buffer, MaxMetadataDoctorBytes);
             var diagnosis = MetadataDoctor.Diagnose(buffer.ToArray());
-            var report = $"{diagnosis.Headline}\\n\\nUkuran: {diagnosis.FileSize:N0} byte\\nMagic: {(diagnosis.MagicPresent ? "valid" : "tidak ditemukan")}\\nVersi: {diagnosis.Version}\\nEntropy: {diagnosis.Entropy:F2}/8\\nZero bytes: {diagnosis.ZeroRatio:P1}\\n\\n{diagnosis.Advice}";
+            var report = $"{diagnosis.Headline}\n\nUkuran: {diagnosis.FileSize:N0} byte\nMagic: {(diagnosis.MagicPresent ? "valid" : "tidak ditemukan")}\nVersi: {diagnosis.Version}\nEntropy: {diagnosis.Entropy:F2}/8\nZero bytes: {diagnosis.ZeroRatio:P1}\n\n{diagnosis.Advice}";
             if (diagnosis.RecoveryBytes is not null)
             {
-                var save = await DisplayAlert("Metadata Doctor", report + $"\\n\\nMetode: {diagnosis.RecoveryMethod}. Simpan dan gunakan salinan pulihan?", "Gunakan hasil", "Batal");
+                var save = await DisplayAlert("Metadata Doctor", report + $"\n\nMetode: {diagnosis.RecoveryMethod}. Simpan dan gunakan salinan pulihan?", "Gunakan hasil", "Batal");
                 if (!save) return;
                 var recoveredPath = Path.Combine(FileSystem.CacheDirectory, "recovered-metadata-" + Guid.NewGuid().ToString("N") + ".dat");
                 await File.WriteAllBytesAsync(recoveredPath, diagnosis.RecoveryBytes);
