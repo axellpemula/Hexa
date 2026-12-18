@@ -117,15 +117,21 @@ class DummyDllWriterTest {
             val validHi = u32(tOff + 12).toLong() and 0xFFFFFFFFL
             val valid = validLo or (validHi shl 32)
             var p2 = tOff + 24
-            var cur = p2
             for (i in 0 until 64) {
                 if (valid and (1L shl i) != 0L) {
                     rowCounts[i] = u32(p2)
                     p2 += 4
+                } else {
+                    rowCounts[i] = 0
+                }
+            }
+            // rows begin after ALL row counts, not after each table's own count
+            var cur = p2
+            for (i in 0 until 64) {
+                if (rowCounts[i] > 0) {
                     rowOffsets[i] = cur
                     cur += tableSize(i) * rowCounts[i]
                 } else {
-                    rowCounts[i] = 0
                     rowOffsets[i] = -1
                 }
             }
