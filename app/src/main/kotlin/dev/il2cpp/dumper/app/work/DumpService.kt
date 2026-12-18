@@ -69,6 +69,10 @@ class DumpService : Service() {
                 DumpController.setFailed(title, "Cancelled", log.toList())
             } catch (e: java.util.concurrent.CancellationException) {
                 DumpController.setFailed(title, "Cancelled", log.toList())
+            } catch (e: OutOfMemoryError) {
+                val msg = "Ran out of memory — this game is too big for your device's heap. Turn off il2cpp.h and offsets.h in Settings, then try again."
+                DumpController.setFailed(title, msg, log.toList())
+                notifyDone("", title, false, "Out of memory")
             } catch (e: Throwable) {
                 DumpController.setFailed(title, e.message ?: e.toString(), log.toList())
                 notifyDone("", title, false, e.message ?: "Failed")

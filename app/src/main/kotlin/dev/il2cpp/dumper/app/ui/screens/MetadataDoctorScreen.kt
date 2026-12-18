@@ -82,9 +82,9 @@ fun MetadataDoctorScreen(vm: MainViewModel, metaUri: String?) {
         value = withContext(Dispatchers.IO) {
             try {
                 context.contentResolver.openInputStream(u.toUri()).use { input ->
-                    if (input == null) return@use DoctorState.Failed("Couldn't open that file. It may have been moved, or its app needs to download it first.")
+                    if (input == null) return@use DoctorState.Failed("Couldn't open the file. It may have moved, or its app still needs to download it.")
                     val bytes = input.readBytes()
-                    if (bytes.size > MAX_BYTES) DoctorState.Failed("File is ${bytes.size / 1024 / 1024} MB — too large to analyze here. A real global-metadata.dat is well under 64 MB.")
+                    if (bytes.size > MAX_BYTES) DoctorState.Failed("${bytes.size / 1024 / 1024} MB — too big to analyze. Real metadata stays under 64 MB.")
                     else DoctorState.Loaded(MetadataDoctor.diagnose(bytes))
                 }
             } catch (e: Exception) {
@@ -205,7 +205,7 @@ private fun Intro() {
             Spacer(Modifier.height(10.dp))
             Text("Why won't it dump?", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
             Text(
-                "When every dumper says “not a valid metadata file”, it almost always means the game encrypted or obfuscated global-metadata.dat. Pick the file and I'll tell you exactly which case you're in and what to do — and auto-recover the simple ones.",
+                "Most dumpers reject the file because the game encrypted or obfuscated global-metadata.dat. Pick it to see which case you have. Simple ones recover automatically.",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer,
             )
         }

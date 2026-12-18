@@ -16,10 +16,12 @@ import dev.il2cpp.dumper.core.formats.PE
 import dev.il2cpp.dumper.core.formats.WebAssembly
 import dev.il2cpp.dumper.core.il2cpp.Il2Cpp
 import dev.il2cpp.dumper.core.il2cpp.Metadata
+import dev.il2cpp.dumper.core.io.Utf8Writer
 import dev.il2cpp.dumper.core.outputs.Il2CppDecompiler
 import dev.il2cpp.dumper.core.outputs.StructGenerator
 import dev.il2cpp.dumper.core.utils.Il2CppExecutor
 import java.io.File
+import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -216,7 +218,9 @@ class Dumper(
             index = DumpIndex(info, metadata.imageDefs.map { metadata.getStringFromIndex(it.nameIndex) }, decompiler.typeEntries, strings)
             index.save(File(outputDir, DumpIndex.FILE_NAME))
             if (config.generateOffsetsHeader) {
-                File(outputDir, "offsets.h").writeText(CodeGen.offsetsHeader(index, index.types))
+                Utf8Writer(FileOutputStream(File(outputDir, "offsets.h"))).use { out ->
+                    CodeGen.offsetsHeader(index, index.types, true, out)
+                }
             }
         }
         if (config.copyScripts) {

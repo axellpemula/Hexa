@@ -83,7 +83,7 @@ fun SettingsScreen(vm: MainViewModel) {
                     Text("Hexa · IL2CPP workbench", style = MaterialTheme.typography.titleSmall)
                     Text("v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(6.dp))
-                    Text("Kotlin core based on Perfare's Il2CppDumper 6.7.46. Desktop feature gaps and verification limits are listed in PC_PARITY.md.", 
+                    Text("Kotlin port of Perfare's Il2CppDumper 6.7.46. See PC_PARITY.md for gaps vs the desktop tool.", 
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
