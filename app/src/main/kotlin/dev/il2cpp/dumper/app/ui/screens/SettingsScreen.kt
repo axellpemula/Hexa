@@ -2,6 +2,7 @@ package dev.il2cpp.dumper.app.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import java.io.File
 import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
@@ -121,6 +122,16 @@ fun SettingsScreen(vm: MainViewModel) {
                 var pickError by remember { mutableStateOf<String?>(null) }
 
                 fun saveLocation(path: String) {
+                    val writable = runCatching {
+                        val d = File(path)
+                        if (!d.isDirectory) d.mkdirs()
+                        File(d, ".hexa_probe").writeText("ok")
+                    }.isSuccess
+                    runCatching { File(path, ".hexa_probe").delete() }
+                    if (!writable) {
+                        pickError = "Can't write to that folder — check All files access, then pick it again"
+                        return
+                    }
                     pickError = null
                     vm.updateSettings { it.copy(outputPath = path) }
                 }
@@ -128,9 +139,12 @@ fun SettingsScreen(vm: MainViewModel) {
                 val allFilesLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
                     val p = pendingPath
                     pendingPath = null
-                    if (p == null) return@rememberLauncherForActivityResult
+                    if (p == null) {
+                        pickError = "Pick the folder again"
+                        return@rememberLauncherForActivityResult
+                    }
                     if (Environment.isExternalStorageManager()) saveLocation(p)
-                    else pickError = "All-files access is required to write there"
+                    else pickError = "All-files access is required — enable it, then pick the folder again"
                 }
                 val writeLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
                     val p = pendingPath
@@ -152,9 +166,20 @@ fun SettingsScreen(vm: MainViewModel) {
                     when {
                         needsAllFiles -> {
                             pendingPath = path
-                            allFilesLauncher.launch(
-                                Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}"))
+                            val intent = Intent(
+                                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                Uri.parse("package:${context.packageName}"),
                             )
+                            try {
+                                allFilesLauncher.launch(intent)
+                            } catch (e: android.content.ActivityNotFoundException) {
+                                try {
+                                    allFilesLauncher.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                                } catch (e2: Exception) {
+                                    pendingPath = null
+                                    pickError = "Enable All files access for Hexa in system settings"
+                                }
+                            }
                         }
                         needsWrite -> {
                             pendingPath = path

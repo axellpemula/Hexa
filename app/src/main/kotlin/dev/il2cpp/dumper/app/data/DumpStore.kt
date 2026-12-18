@@ -73,12 +73,21 @@ class DumpStore(context: Context) {
         when {
             target == root -> true
             !target.isDirectory && !target.mkdirs() -> false
+            !canWrite(target) -> false
             else -> {
                 moveDumps(root, target)
                 root = target
                 true
             }
         }
+    }
+
+    /** Actual write test — isDirectory alone passes without storage permission. */
+    private fun canWrite(dir: File): Boolean {
+        val probe = File(dir, ".hexa_probe")
+        val ok = runCatching { probe.writeText("ok") }.isSuccess
+        if (ok) probe.delete()
+        return ok
     }
 
     /** Moves finished dump dirs from [from] to [to]; rename first, copy+delete across mounts. */
@@ -102,7 +111,12 @@ class DumpStore(context: Context) {
         var dir = File(root, "${safe}_${System.currentTimeMillis()}")
         var i = 1
         while (dir.exists()) dir = File(root, "${safe}_${System.currentTimeMillis()}_${i++}")
-        dir.mkdirs()
+        if (!dir.isDirectory && !dir.mkdirs()) {
+            throw dev.il2cpp.dumper.core.DumpException(
+                "Couldn't create the dump folder at ${dir.parent}. " +
+                    "Check the output location in Settings → Output and its storage permission."
+            )
+        }
         return dir
     }
 
