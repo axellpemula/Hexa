@@ -40,7 +40,15 @@ jobs:
 
       # Debug stays one signed APK; release is signed with the committed
       # keystore (signing/hexa-release.p12) for update continuity.
-      - name: Build APKs (core tests + assembleDebug + assembleRelease)
+      # Split into two Gradle invocations so the release tasks (lint/desugar)
+      # get a fresh JVM instead of piling onto the debug build's heap.
+      - name: Build debug APK (core tests + assembleDebug)
+        run: |
+          set -o pipefail
+          chmod +x gradlew
+          ./gradlew :core:test :app:assembleDebug --no-daemon 2>&1 | tee build.log
+
+      - name: Build release APK (assembleRelease)
         env:
           ANDROID_KEYSTORE_PATH: ${{ github.workspace }}/signing/hexa-release.p12
           ANDROID_KEYSTORE_PASSWORD: hexa-release
@@ -48,8 +56,7 @@ jobs:
           ANDROID_KEY_PASSWORD: hexa-release
         run: |
           set -o pipefail
-          chmod +x gradlew
-          ./gradlew :core:test :app:assembleDebug :app:assembleRelease --no-daemon 2>&1 | tee build.log
+          ./gradlew :app:assembleRelease --no-daemon 2>&1 | tee -a build.log
 
       # Prove the debug signature and that the launcher icon resources
       # actually resolved into the package.
