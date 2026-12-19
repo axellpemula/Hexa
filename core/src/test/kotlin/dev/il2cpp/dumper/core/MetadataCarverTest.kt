@@ -12,8 +12,8 @@ class MetadataCarverTest {
     private fun noise(size: Int, seed: Int =0x12345678): ByteArray {
         var s = seed
         return ByteArray(size) {
-            s = (s *1103515245 +12345) and0x7fffffff
-            (s ushr16).toByte()
+            s = (s *1103515245 +12345) and 0x7fffffff
+            (s ushr 16).toByte()
         }
     }
 
