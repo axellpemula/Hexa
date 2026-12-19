@@ -81,7 +81,8 @@ jobs:
         run: |
           APK=app/build/outputs/apk/debug/app-debug.apk
           BT="$(ls -d "$ANDROID_SDK_ROOT"/build-tools/* | sort -V | tail -n 1)"
-          "$BT/apksigner" verify --verbose --print-certs "$APK" > debug-signature.log 2>&1 || VERIFY_STATUS=$?
+          # Verify down to API 23 so apksigner actually checks the v1/JAR scheme despite minSdk 26.
+          "$BT/apksigner" verify --verbose --min-sdk-version 23 --print-certs "$APK" > debug-signature.log 2>&1 || VERIFY_STATUS=$?
           cat debug-signature.log
           grep '^Verified using' debug-signature.log | while IFS= read -r line; do echo "::notice::$line"; done
           {
@@ -130,7 +131,8 @@ jobs:
           APK=app/build/outputs/apk/release/app-release.apk
           if [ ! -f "$APK" ]; then echo "::warning::Release APK is unavailable; build did not complete"; exit 0; fi
           BT="$(ls -d "$ANDROID_SDK_ROOT"/build-tools/* | sort -V | tail -n 1)"
-          "$BT/apksigner" verify --verbose --print-certs "$APK" > release-signature.log 2>&1 || VERIFY_STATUS=$?
+          # Verify down to API 23 so apksigner actually checks the v1/JAR scheme despite minSdk 26.
+          "$BT/apksigner" verify --verbose --min-sdk-version 23 --print-certs "$APK" > release-signature.log 2>&1 || VERIFY_STATUS=$?
           cat release-signature.log
           grep '^Verified using' release-signature.log | while IFS= read -r line; do echo "::notice::$line"; done
           {
