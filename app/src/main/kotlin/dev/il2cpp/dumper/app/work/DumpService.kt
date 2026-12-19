@@ -36,10 +36,10 @@ class DumpService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val (input, config) = DumpController.pending ?: run {
+        val (input, config) = DumpController.takePending() ?: run {
+            DumpController.finishRun()
             stopSelf(); return START_NOT_STICKY
         }
-        DumpController.pending = null
         startForegroundCompat(notification("Starting…", 0f, true))
         val log = ArrayList<LogLine>()
         val app = applicationContext as DumperApp
@@ -77,6 +77,7 @@ class DumpService : Service() {
                 DumpController.setFailed(title, e.message ?: e.toString(), log.toList())
                 notifyDone("", title, false, e.message ?: "Failed")
             } finally {
+                DumpController.finishRun()
                 stopForegroundCompat()
                 stopSelf()
             }
@@ -144,18 +145,24 @@ class DumpService : Service() {
     }
 
     override fun onDestroy() {
-        super.onDestroy()
         scope.cancel()
+        super.onDestroy()
     }
 
     companion object {
         private const val NOTIF_ID = 1001
 
-        fun start(context: Context, input: DumpInput, config: Config) {
-            DumpController.requestStart(input, config)
+        fun start(context: Context, input: DumpInput, config: Config): Boolean {
+            if (!DumpController.requestStart(input, config)) return false
             val intent = Intent(context, DumpService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
-            else context.startService(intent)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
+                else context.startService(intent)
+            } catch (e: RuntimeException) {
+                DumpController.finishRun()
+                throw e
+            }
+            return true
         }
     }
 }

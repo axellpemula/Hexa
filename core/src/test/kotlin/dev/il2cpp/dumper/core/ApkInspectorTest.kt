@@ -71,6 +71,38 @@ class ApkInspectorTest {
     }
 
     @Test
+    fun findsFilesInsideApksSplitDirectory() {
+        val lib = ByteArray(10000) { (it * 17).toByte() }
+        val base = zip(listOf(
+            Triple("assets/bin/Data/Managed/Metadata/global-metadata.dat", metadataHead, false),
+        ))
+        val abiSplit = zip(listOf(Triple("lib/arm64-v8a/libil2cpp.so", lib, true)))
+        val apks = zip(listOf(
+            Triple("splits/base-master.apk", base, true),
+            Triple("splits/base-arm64_v8a.apk", abiSplit, true),
+        ))
+        val file = Files.createTempFile("bundle", ".apks").toFile().apply { writeBytes(apks) }
+        val out = Files.createTempDirectory("apks-extract").toFile()
+        try {
+            ZipReader(SeekableSource.of(file)).use { zr ->
+                val scan = ApkInspector.scan(zr)
+                assertEquals(1, scan.libs.size)
+                assertEquals("arm64-v8a", scan.bestLib(ApkInspector.ABI_ORDER)!!.abi)
+                assertEquals(29, scan.bestMetadata()!!.version)
+                val extractedLib = File(out, "libil2cpp.so")
+                val extractedMetadata = File(out, "global-metadata.dat")
+                ApkInspector.extract(zr, scan.bestLib(ApkInspector.ABI_ORDER)!!.path, extractedLib)
+                ApkInspector.extract(zr, scan.bestMetadata()!!.path, extractedMetadata)
+                assertArrayEquals(lib, extractedLib.readBytes())
+                assertArrayEquals(metadataHead, extractedMetadata.readBytes())
+            }
+        } finally {
+            file.delete()
+            out.deleteRecursively()
+        }
+    }
+
+    @Test
     fun findsMetadataInsideObbArchive() {
         val obb = zip(listOf(
             Triple("assets/bin/Data/Managed/Metadata/global-metadata.dat", metadataHead, false),

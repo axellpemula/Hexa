@@ -57,12 +57,15 @@ class DumpEngine(private val context: Context, private val store: DumpStore) {
 
     suspend fun run(input: DumpInput, config: Config, ui: DumpUi): DumpRecord {
         val work = File(context.cacheDir, "work_${System.currentTimeMillis()}").apply { mkdirs() }
+        var outputDir: File? = null
+        var completedDir: File? = null
         try {
             val prepared = prepare(input, work, ui)
             ui.log(LogLine("il2cpp: ${prepared.binary.name} (${prepared.binary.length() / 1024} KB)", LogLine.Level.INFO))
             ui.log(LogLine("metadata: ${prepared.metadata.name} (${prepared.metadata.length() / 1024} KB)", LogLine.Level.INFO))
 
             val outDir = store.newDumpDir(prepared.title.ifEmpty { prepared.binary.nameWithoutExtension })
+            outputDir = outDir
             val logger = DumpLogger { msg -> ui.log(LogLine(msg, classify(msg))) }
             val progress = object : DumpProgress {
                 override fun onProgress(stage: String, fraction: Float) = ui.stage(stage, fraction)
@@ -79,15 +82,10 @@ class DumpEngine(private val context: Context, private val store: DumpStore) {
                         config.manualCodeRegistration to config.manualMetadataRegistration
                     else null
             }
-            val result: DumpResult = try {
-                Dumper(config, logger, progress, interaction).dump(
-                    prepared.binary, prepared.metadata, outDir,
-                    SourceInfo(prepared.title, prepared.packageName, prepared.unityVersion),
-                )
-            } catch (e: DumpException) {
-                outDir.deleteRecursively()
-                throw e
-            }
+            val result: DumpResult = Dumper(config, logger, progress, interaction).dump(
+                prepared.binary, prepared.metadata, outDir,
+                SourceInfo(prepared.title, prepared.packageName, prepared.unityVersion),
+            )
 
             val meta = JSONObject().apply {
                 put("title", prepared.title.ifEmpty { prepared.binary.nameWithoutExtension })
@@ -109,9 +107,12 @@ class DumpEngine(private val context: Context, private val store: DumpStore) {
                 put("elapsedMs", result.elapsedMs)
             }
             DumpRecord.writeMeta(outDir, meta)
+            val savedDir = store.finishDumpDir(outDir)
+            completedDir = savedDir
             ui.log(LogLine("Done: ${result.typeCount} types, ${result.methodCount} methods in ${result.elapsedMs} ms", LogLine.Level.STEP))
-            return DumpRecord(outDir)
+            return DumpRecord(savedDir)
         } finally {
+            if (completedDir == null) outputDir?.let(store::discardDumpDir)
             work.deleteRecursively()
         }
     }

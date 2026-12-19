@@ -274,7 +274,7 @@ fun MetadataDoctorScreen(vm: MainViewModel, metaUri: String?) {
                     if (d.recovery == null && d.verdict != MetadataDoctor.Verdict.VALID) {
                         if (!d.magicPresent && d.verdict != MetadataDoctor.Verdict.NOT_METADATA) {
                             item {
-                                ExtraActionButton("Search libil2cpp.so for a key") { soPick.launch(arrayOf("*/*")) }
+                                ExtraActionButton("Search libil2cpp.so for an XOR key") { soPick.launch(arrayOf("*/*")) }
                             }
                         }
                         item { ScanDumpButton { dumpPick.launch(arrayOf("*/*")) } }
@@ -301,7 +301,7 @@ fun MetadataDoctorScreen(vm: MainViewModel, metaUri: String?) {
                     is MetadataDoctor.SoKeySearch.UnsupportedVersion -> item {
                         InfoCard(
                             "Key found — metadata v${s.version} not supported yet",
-                            "The key from this file decrypted the header to metadata v${s.version}, but this dumper supports v16–v31 only. That usually means a very new Unity — the version tables need updating before a dump can run.",
+                            "The key from this file decrypted the header to metadata v${s.version}, but this dumper currently supports v16–v31 and v39. That usually means a newer or uncommon Unity metadata version — the version tables need updating before a dump can run.",
                         )
                     }
                     is MetadataDoctor.SoKeySearch.NotFound -> item {

@@ -22,13 +22,21 @@ android {
     val releaseKeyPassword = providers.environmentVariable("ANDROID_KEY_PASSWORD").orNull
     val canSignRelease = listOf(releaseStore, releaseStorePassword, releaseAlias, releaseKeyPassword).all { !it.isNullOrBlank() }
 
-    if (canSignRelease) {
-        signingConfigs {
+    signingConfigs {
+        getByName("debug") {
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+        }
+        if (canSignRelease) {
             create("release") {
                 storeFile = file(releaseStore!!)
                 storePassword = releaseStorePassword
                 keyAlias = releaseAlias
                 keyPassword = releaseKeyPassword
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
             }
         }
     }
@@ -85,6 +93,7 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons.extended)
     debugImplementation(libs.androidx.compose.ui.tooling)
+    testImplementation(libs.junit)
 
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 }

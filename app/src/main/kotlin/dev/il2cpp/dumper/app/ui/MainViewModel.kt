@@ -150,14 +150,16 @@ class MainViewModel : ViewModel() {
                 onError(if (scan?.isMono == true) "${appInfo.label} is a Mono Unity app no IL2CPP." else "No IL2CPP content found in ${appInfo.label}.")
                 return@launch
             }
-            DumpService.start(app, DumpInput.App(appInfo, scan), settings.value.toDumpConfig())
-            navigate(Screen.Running)
+            if (DumpService.start(app, DumpInput.App(appInfo, scan), settings.value.toDumpConfig()) || DumpController.isBusy()) {
+                navigate(Screen.Running)
+            }
         }
     }
 
     fun startInputDump(input: DumpInput) {
-        DumpService.start(app, input, settings.value.toDumpConfig())
-        navigate(Screen.Running)
+        if (DumpService.start(app, input, settings.value.toDumpConfig()) || DumpController.isBusy()) {
+            navigate(Screen.Running)
+        }
     }
 
     fun cancelDump() = DumpController.cancel()
