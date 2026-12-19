@@ -58,15 +58,35 @@ jobs:
           set -o pipefail
           ./gradlew :app:assembleRelease --no-daemon 2>&1 | tee -a build.log
 
+      # Upload both builds before verification so APKs remain available for diagnosis
+      # if the signature check itself finds a problem.
+      - name: Upload signed debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: hexa-android-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload signed release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: hexa-android-release
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
+
       # Prove the debug APK contains all requested signature schemes and launcher resources.
       - name: Verify debug APK signature schemes and launcher icon
         run: |
           APK=app/build/outputs/apk/debug/app-debug.apk
           BT="$(ls -d "$ANDROID_SDK_ROOT"/build-tools/* | sort -V | tail -n 1)"
-          "$BT/apksigner" verify --verbose --print-certs "$APK" | tee debug-signature.log
-          grep -q "Verified using v1 scheme.*: true" debug-signature.log
-          grep -q "Verified using v2 scheme.*: true" debug-signature.log
-          grep -q "Verified using v3 scheme.*: true" debug-signature.log
+          "$BT/apksigner" verify --verbose --print-certs "$APK" > debug-signature.log 2>&1 || VERIFY_STATUS=$?
+          cat debug-signature.log
+          test "${VERIFY_STATUS:-0}" -eq 0
+          grep -Fq "Verified using v1 scheme (JAR signing): true" debug-signature.log
+          grep -Fq "Verified using v2 scheme (APK Signature Scheme v2): true" debug-signature.log
+          grep -Fq "Verified using v3 scheme (APK Signature Scheme v3): true" debug-signature.log
           "$BT/aapt2" dump badging "$APK" | tee badging.log
           grep -q "launchable-activity" badging.log
           grep -q "application-icon" badging.log
@@ -94,30 +114,29 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-      - name: Upload signed debug APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: hexa-android-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 14
-
       - name: Verify release APK signature schemes and badging
         run: |
           APK=app/build/outputs/apk/release/app-release.apk
           BT="$(ls -d "$ANDROID_SDK_ROOT"/build-tools/* | sort -V | tail -n 1)"
-          "$BT/apksigner" verify --verbose --print-certs "$APK" | tee release-signature.log
-          grep -q "Verified using v1 scheme.*: true" release-signature.log
-          grep -q "Verified using v2 scheme.*: true" release-signature.log
-          grep -q "Verified using v3 scheme.*: true" release-signature.log
+          "$BT/apksigner" verify --verbose --print-certs "$APK" > release-signature.log 2>&1 || VERIFY_STATUS=$?
+          cat release-signature.log
+          test "${VERIFY_STATUS:-0}" -eq 0
+          grep -Fq "Verified using v1 scheme (JAR signing): true" release-signature.log
+          grep -Fq "Verified using v2 scheme (APK Signature Scheme v2): true" release-signature.log
+          grep -Fq "Verified using v3 scheme (APK Signature Scheme v3): true" release-signature.log
           "$BT/aapt2" dump badging "$APK" | tee badging-release.log
           grep -q "launchable-activity" badging-release.log
           grep -q "application-icon" badging-release.log
 
-      - name: Upload signed release APK
+      - name: Upload signature verification logs
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: hexa-android-release
-          path: app/build/outputs/apk/release/app-release.apk
-          if-no-files-found: error
-          retention-days: 30
+          name: signature-verification-logs
+          path: |
+            debug-signature.log
+            release-signature.log
+            badging.log
+            badging-release.log
+          if-no-files-found: ignore
+          retention-days: 7
