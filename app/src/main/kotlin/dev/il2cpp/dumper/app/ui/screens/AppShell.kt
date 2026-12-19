@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
@@ -36,9 +37,12 @@ fun AppShell(vm: MainViewModel) {
     val showBottomBar = current is Screen.Home || current is Screen.Apps || current is Screen.Settings
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Column(Modifier.fillMaxSize()) {
-            // Content sits ABOVE the nav bar so focused input fields (bringIntoView)
-            // can never scroll underneath it.
+        // imePadding at the ROOT: when the keyboard opens (edge-to-edge devices do
+        // not resize the window) the whole layout - content AND nav bar - shifts up
+        // together, so there is never a gap strip between them. Content sits above
+        // the nav bar so focused input fields (bringIntoView) can never scroll
+        // underneath it either.
+        Column(Modifier.fillMaxSize().imePadding()) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 AnimatedContent(
                     targetState = current,
