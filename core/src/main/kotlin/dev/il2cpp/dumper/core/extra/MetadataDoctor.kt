@@ -18,6 +18,9 @@ import kotlin.math.min
  * exist: [recoverWithSoKey] searches the game's own libil2cpp.so for an embedded repeating-XOR
  * key, and [MetadataCarver] extracts the already-decrypted copy from a process memory dump.
  */
+/** Metadata versions Hexa can actually parse: the classic16..31 plus v39 (Unity 6). */
+internal fun isSupportedMetadataVersion(v: Int): Boolean = v in 16..31 || v == 39
+
 object MetadataDoctor {
     const val MAGIC = 0xFAB11BAFL
     private const val SO_KEY_MAX_PERIOD = 256
@@ -29,7 +32,7 @@ object MetadataDoctor {
     )
 
     /** Versions worth trying when the version field itself looks wiped, newest first. */
-    private val CANDIDATE_VERSIONS = listOf(31, 29, 27, 24, 23, 22, 21, 19)
+    private val CANDIDATE_VERSIONS = listOf(39, 31, 29, 27, 24, 23, 22, 21, 19)
 
     enum class Verdict {
         /** Parses cleanly — nothing wrong. */
@@ -87,7 +90,7 @@ object MetadataDoctor {
     sealed class SoKeySearch {
         data class Found(val recovery: Recovery) : SoKeySearch()
 
-        /** The key decrypted the header, but the metadata version is above the supported range (16–31). */
+        /** The key decrypted the header, but the metadata version is outside the supported range (16–31 and39). */
         data class UnsupportedVersion(val version: Int) : SoKeySearch()
 
         /** No usable key; [reason] tells the user which stage failed and what to try next. */
@@ -127,16 +130,18 @@ object MetadataDoctor {
     internal fun layoutScore(buf: ByteBuffer, version: Double, fileSize: Long): Double {
         val headerSize = Il2CppGlobalMetadataHeader.size(version)
         if (headerSize + 8 > buf.limit()) return 0.0
+        // v39 turned every (offset,size) pair into an (offset,size,count) triple.
+        val stride = if (version >= 39.0) 12 else 8
         var ok = 0
         var total = 0
         var p = 8
-        while (p + 8 <= headerSize) {
+        while (p + stride <= headerSize) {
             val off = u32(buf, p)
             val len = buf.getInt(p + 4).toLong()
             total++
             // empty sections are always fine; non-empty must sit within the header..fileSize window
             if (len == 0L || (off in headerSize.toLong()..fileSize && off + len <= fileSize)) ok++
-            p += 8
+            p += stride
         }
         return if (total == 0) 0.0 else ok.toDouble() / total
     }
@@ -162,7 +167,7 @@ object MetadataDoctor {
 
         val magicPresent = u32(buf, 0) == MAGIC
         val versionField = buf.getInt(4)
-        val versionSupported = versionField in 16..31
+        val versionSupported = isSupportedMetadataVersion(versionField)
 
         // Case A: magic is present — parse and classify precisely.
         if (magicPresent) {
@@ -171,7 +176,7 @@ object MetadataDoctor {
                     Verdict.UNSUPPORTED_VERSION, size, true, versionField, false, zero, entropy, markers, 0, 0, 0, 0,
                     "Metadata v$versionField is not supported yet",
                     listOf(
-                        "The file is genuine (magic is intact) but its metadata version ($versionField) is newer than this dumper handles (16–31).",
+                        "The file is genuine (magic is intact) but its metadata version ($versionField) is not supported yet (this dumper handles16–31 and39).",
                         "This usually means a very new Unity. Update the dumper's version tables (MetadataClasses.kt), or open an issue with the version number.",
                     ),
                     recoverable = false,
@@ -281,7 +286,7 @@ object MetadataDoctor {
         // Bytes0..3 are version-independent,4..7 differ per version, so compare the head once
         // and then sweep the version tails. Tails run to v40 (same detection range as ApkInspector)
         // so a real key on a too-new metadata version is *found* and reported as unsupported
-        // instead of silently missing; the parser itself still accepts16..31 only.
+        // instead of silently missing; the parser itself accepts16..31 and39 only.
         val ctHead = ByteBuffer.wrap(ct).order(ByteOrder.LITTLE_ENDIAN).getInt(0)
         val ctTail = ByteBuffer.wrap(ct).order(ByteOrder.LITTLE_ENDIAN).getInt(4)
         val head = ctHead xor MAGIC.toInt()
@@ -343,9 +348,9 @@ object MetadataDoctor {
                 if (gbuf.getInt(0) != MAGIC.toInt()) continue
                 val gv = gbuf.getInt(4)
                 if (gv < 16 || gv > 40) continue
-                // The prefix decrypted cleanly but the version is newer than this dumper handles:
+                // The prefix decrypted cleanly but the version isn't one this dumper handles:
                 // the key IS there — say so instead of claiming it wasn't found.
-                if (gv > 31) return SoKeySearch.UnsupportedVersion(gv)
+                if (!isSupportedMetadataVersion(gv)) return SoKeySearch.UnsupportedVersion(gv)
                 val headerSize = Il2CppGlobalMetadataHeader.size(gv.toDouble())
                 if (gateLen < headerSize + 8) continue
                 if (layoutScore(gbuf, gv.toDouble(), ct.size.toLong()) < 0.9) continue
@@ -391,7 +396,7 @@ object MetadataDoctor {
         run {
             val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
             val verField = buf.getInt(4)
-            val candidates = if (verField in 16..31) listOf(verField) + CANDIDATE_VERSIONS else CANDIDATE_VERSIONS
+            val candidates = if (isSupportedMetadataVersion(verField)) listOf(verField) + CANDIDATE_VERSIONS else CANDIDATE_VERSIONS
             for (v in candidates.distinct()) {
                 if (layoutScore(buf, v.toDouble(), bytes.size.toLong()) < 0.9) continue
                 val fixed = bytes.copyOf()

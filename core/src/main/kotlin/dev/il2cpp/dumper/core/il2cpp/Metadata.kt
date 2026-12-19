@@ -22,7 +22,7 @@ class Metadata(buffer: ByteBuffer) : BinaryStream(buffer) {
     var attributeTypeRanges: List<Il2CppCustomAttributeTypeRange> = emptyList()
     var attributeDataRanges: List<Il2CppCustomAttributeDataRange> = emptyList()
     private var attributeTypeRangesDic: HashMap<Il2CppImageDefinition, HashMap<Long, Int>>? = null
-    val stringLiterals: List<Il2CppStringLiteral>
+    var stringLiterals: List<Il2CppStringLiteral>
     private var metadataUsageLists: List<Il2CppMetadataUsageList> = emptyList()
     private var metadataUsagePairs: List<Il2CppMetadataUsagePair> = emptyList()
     var attributeTypes: IntArray = IntArray(0)
@@ -50,7 +50,8 @@ class Metadata(buffer: ByteBuffer) : BinaryStream(buffer) {
         if (ver < 0 || ver > 1000) {
             throw InvalidMetadataException("ERROR: Metadata file supplied is not valid metadata file.")
         }
-        if (ver < 16 || ver > 31) {
+        // v32–v38 were never shipped publicly; v39 (Unity 6) is a distinct format handled explicitly.
+        if (ver < 16 || (ver > 31 && ver != 39)) {
             throw InvalidMetadataException("ERROR: Metadata file supplied is not a supported version[$ver].")
         }
         version = ver.toDouble()
@@ -88,23 +89,26 @@ class Metadata(buffer: ByteBuffer) : BinaryStream(buffer) {
         methodDefs = readMetadataClassArray(header.methodsOffset, header.methodsSize, Il2CppMethodDefinition.size(version)) { Il2CppMethodDefinition.read(this) }
         parameterDefs = readMetadataClassArray(header.parametersOffset, header.parametersSize, Il2CppParameterDefinition.size(version)) { Il2CppParameterDefinition.read(this) }
         fieldDefs = readMetadataClassArray(header.fieldsOffset, header.fieldsSize, Il2CppFieldDefinition.size(version)) { Il2CppFieldDefinition.read(this) }
-        val fieldDefaultValues = readMetadataClassArray(header.fieldDefaultValuesOffset, header.fieldDefaultValuesSize, Il2CppFieldDefaultValue.SIZE) { Il2CppFieldDefaultValue.read(this) }
-        val parameterDefaultValues = readMetadataClassArray(header.parameterDefaultValuesOffset, header.parameterDefaultValuesSize, Il2CppParameterDefaultValue.SIZE) { Il2CppParameterDefaultValue.read(this) }
+        val fieldDefaultValues = readMetadataClassArray(header.fieldDefaultValuesOffset, header.fieldDefaultValuesSize, Il2CppFieldDefaultValue.size(version)) { Il2CppFieldDefaultValue.read(this) }
+        val parameterDefaultValues = readMetadataClassArray(header.parameterDefaultValuesOffset, header.parameterDefaultValuesSize, Il2CppParameterDefaultValue.size(version)) { Il2CppParameterDefaultValue.read(this) }
         fieldDefaultValuesDic = HashMap(fieldDefaultValues.size * 2)
         for (x in fieldDefaultValues) fieldDefaultValuesDic.putIfAbsent(x.fieldIndex, x)
         parameterDefaultValuesDic = HashMap(parameterDefaultValues.size * 2)
         for (x in parameterDefaultValues) parameterDefaultValuesDic.putIfAbsent(x.parameterIndex, x)
         propertyDefs = readMetadataClassArray(header.propertiesOffset, header.propertiesSize, Il2CppPropertyDefinition.size(version)) { Il2CppPropertyDefinition.read(this) }
-        interfaceIndices = readInt32Array(header.interfacesOffset, (header.interfacesSize / 4).toLong())
+        // v39 narrowed the standalone TypeIndex arrays (interfaces, constraints) to uint16.
+        interfaceIndices = if (version >= 39.0) readU16IndexArray(header.interfacesOffset, header.interfacesSize / 2L)
+        else readInt32Array(header.interfacesOffset, (header.interfacesSize / 4).toLong())
         nestedTypeIndices = readInt32Array(header.nestedTypesOffset, (header.nestedTypesSize / 4).toLong())
         eventDefs = readMetadataClassArray(header.eventsOffset, header.eventsSize, Il2CppEventDefinition.size(version)) { Il2CppEventDefinition.read(this) }
         genericContainers = readMetadataClassArray(header.genericContainersOffset, header.genericContainersSize, Il2CppGenericContainer.SIZE) { Il2CppGenericContainer.read(this) }
-        genericParameters = readMetadataClassArray(header.genericParametersOffset, header.genericParametersSize, Il2CppGenericParameter.SIZE) { Il2CppGenericParameter.read(this) }
-        constraintIndices = readInt32Array(header.genericParameterConstraintsOffset, (header.genericParameterConstraintsSize / 4).toLong())
+        genericParameters = readMetadataClassArray(header.genericParametersOffset, header.genericParametersSize, Il2CppGenericParameter.size(version)) { Il2CppGenericParameter.read(this) }
+        constraintIndices = if (version >= 39.0) readU16IndexArray(header.genericParameterConstraintsOffset, header.genericParameterConstraintsSize / 2L)
+        else readInt32Array(header.genericParameterConstraintsOffset, (header.genericParameterConstraintsSize / 4).toLong())
         vtableMethods = readUInt32Array(header.vtableMethodsOffset, (header.vtableMethodsSize / 4).toLong())
-        stringLiterals = readMetadataClassArray(header.stringLiteralOffset, header.stringLiteralSize, Il2CppStringLiteral.SIZE) { Il2CppStringLiteral.read(this) }
+        stringLiterals = readMetadataClassArray(header.stringLiteralOffset, header.stringLiteralSize, Il2CppStringLiteral.size(version)) { Il2CppStringLiteral.read(this) }
         if (version > 16) {
-            fieldRefs = readMetadataClassArray(header.fieldRefsOffset, header.fieldRefsSize, Il2CppFieldRef.SIZE) { Il2CppFieldRef.read(this) }
+            fieldRefs = readMetadataClassArray(header.fieldRefsOffset, header.fieldRefsSize, Il2CppFieldRef.size(version)) { Il2CppFieldRef.read(this) }
             if (version < 27) {
                 metadataUsageLists = readMetadataClassArray(header.metadataUsageListsOffset, header.metadataUsageListsCount, Il2CppMetadataUsageList.SIZE) { Il2CppMetadataUsageList.read(this) }
                 metadataUsagePairs = readMetadataClassArray(header.metadataUsagePairsOffset, header.metadataUsagePairsCount, Il2CppMetadataUsagePair.SIZE) { Il2CppMetadataUsagePair.read(this) }
@@ -139,6 +143,38 @@ class Metadata(buffer: ByteBuffer) : BinaryStream(buffer) {
         if (version <= 24.1) {
             rgctxEntries = readMetadataClassArray(header.rgctxEntriesOffset, header.rgctxEntriesCount, Il2CppRGCTXDefinition.metadataSize(version)) { Il2CppRGCTXDefinition.read(this) }
         }
+        if (version >= 39.0) fixIndexesV39()
+    }
+
+    /**
+     * v39 merged parentIndex/elementTypeIndex into one slot (for enums it carries the
+     * underlying type instead of the always-System.Enum parent) and turned the string
+     * literal table into a sentinel-terminated offset list. Normalise both back so the
+     * rest of the dumper sees the classic layout.
+     */
+    private fun fixIndexesV39() {
+        val systemEnumTypeIndex = typeDefs.firstOrNull {
+            getStringFromIndex(it.nameIndex) == "Enum" && getStringFromIndex(it.namespaceIndex) == "System"
+        }?.byvalTypeIndex ?: -1
+        for (t in typeDefs) {
+            if (t.isEnum) {
+                t.elementTypeIndex = t.parentIndex
+                if (systemEnumTypeIndex >= 0) t.parentIndex = systemEnumTypeIndex
+            } else {
+                t.elementTypeIndex = -1
+            }
+        }
+        if (stringLiterals.isNotEmpty()) {
+            for (i in 0 until stringLiterals.size - 1) {
+                stringLiterals[i].length = (stringLiterals[i + 1].dataIndex - stringLiterals[i].dataIndex).toLong()
+            }
+            stringLiterals = stringLiterals.dropLast(1)
+        }
+    }
+
+    private fun readU16IndexArray(addr: Long, count: Long): IntArray {
+        position = addr
+        return IntArray(count.toInt()) { widenIndexU16(readUInt16()) }
     }
 
     private inline fun <T> readMetadataClassArray(addr: Long, count: Int, size: Int, reader: () -> T): List<T> {
@@ -198,7 +234,7 @@ class Metadata(buffer: ByteBuffer) : BinaryStream(buffer) {
 
     fun sizeOfTypeDefinition(): Int = Il2CppTypeDefinition.size(version)
 
-    fun sizeOfGenericParameter(): Int = Il2CppGenericParameter.SIZE
+    fun sizeOfGenericParameter(): Int = Il2CppGenericParameter.size(version)
 
     companion object {
         const val SANITY = 0xFAB11BAFL

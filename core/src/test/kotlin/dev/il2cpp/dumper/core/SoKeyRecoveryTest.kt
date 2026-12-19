@@ -83,6 +83,19 @@ class SoKeyRecoveryTest {
     }
 
     @Test
+    fun v39MetadataIsRecoveredLikeAnySupportedVersion() {
+        val meta = SyntheticMetadata.buildV39()
+        val key = ByteArray(48) { i -> (i *7 +13).toByte() }
+        val ct = xorRepeat(meta, key)
+        val so = noise(2_000, seed =11) + key + noise(2_000, seed =12)
+        val res = MetadataDoctor.recoverWithSoKey(ct, { ByteArrayInputStream(so) })
+        assertTrue("expected Found, got $res", res is MetadataDoctor.SoKeySearch.Found)
+        val rec = (res as MetadataDoctor.SoKeySearch.Found).recovery
+        assertArrayEquals(meta, rec.bytes)
+        assertEquals(39, rec.version)
+    }
+
+    @Test
     fun prefixFoundButKeystreamNotPlainReportsReason() {
         // The .so contains only the8-byte prefix, not the continuing keystream: the sweep
         // must fail cleanly and say the prefix was found but no period reproduced the file.

@@ -47,6 +47,22 @@ class MetadataCarverTest {
     }
 
     @Test
+    fun carvesEmbeddedV39Metadata() {
+        val meta = SyntheticMetadata.buildV39()
+        val at = 1_000_003
+        val dump = noise(at + meta.size +17, seed =5)
+        System.arraycopy(meta, 0, dump, at, meta.size)
+        val hits = MetadataCarver.scan({ ByteArrayInputStream(dump) }, totalSize = dump.size.toLong())
+        assertEquals(1, hits.size)
+        val hit = hits[0]
+        assertEquals(at.toLong(), hit.offset)
+        assertEquals(39, hit.version)
+        val out = ByteArrayOutputStream()
+        MetadataCarver.carveTo({ ByteArrayInputStream(dump) }, hit, out)
+        assertArrayEquals(meta, out.toByteArray())
+    }
+
+    @Test
     fun rejectsMagicWithUnreadableHeader() {
         // Right magic and version, but the image section points far past the file.
         val dump = noise(1024, seed =5).also {

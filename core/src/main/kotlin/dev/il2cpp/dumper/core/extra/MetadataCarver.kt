@@ -94,7 +94,7 @@ object MetadataCarver {
                 if (got < 8) return@use
                 if (!probe.copyOfRange(0, 4).contentEquals(MAGIC)) return@use
                 val version = ByteBuffer.wrap(probe).order(ByteOrder.LITTLE_ENDIAN).getInt(4)
-                if (version !in 16..31) return@use
+                if (!isSupportedMetadataVersion(version)) return@use
                 val headerSize = Il2CppGlobalMetadataHeader.size(version.toDouble())
                 if (got < headerSize + 8) return@use
                 val buf = ByteBuffer.wrap(probe, 0, got).order(ByteOrder.LITTLE_ENDIAN)

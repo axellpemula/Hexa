@@ -46,7 +46,8 @@ class Il2CppCodeRegistration {
             val c = Il2CppCodeRegistration()
             if (v(ver, max = 24.1)) { c.methodPointersCount = s.readUIntPtr(); c.methodPointers = s.readUIntPtr() }
             if (v(ver, max = 21.0)) { c.delegateWrappersFromNativeToManagedCount = s.readUIntPtr(); c.delegateWrappersFromNativeToManaged = s.readUIntPtr() }
-            if (v(ver, 22.0)) { c.reversePInvokeWrapperCount = s.readUIntPtr(); c.reversePInvokeWrappers = s.readUIntPtr() }
+            // v39 dropped the reverse P/Invoke wrapper table from this struct.
+            if (v(ver, 22.0, 38.0)) { c.reversePInvokeWrapperCount = s.readUIntPtr(); c.reversePInvokeWrappers = s.readUIntPtr() }
             if (v(ver, max = 22.0)) {
                 c.delegateWrappersFromManagedToNativeCount = s.readUIntPtr(); c.delegateWrappersFromManagedToNative = s.readUIntPtr()
                 c.marshalingFunctionsCount = s.readUIntPtr(); c.marshalingFunctions = s.readUIntPtr()
