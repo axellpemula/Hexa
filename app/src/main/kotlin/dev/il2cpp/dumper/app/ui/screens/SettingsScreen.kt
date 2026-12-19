@@ -89,7 +89,7 @@ fun SettingsScreen(vm: MainViewModel) {
             item { Toggle("Properties", null, s.dumpProperty) { vm.updateSettings { it.copy(dumpProperty = !it.dumpProperty) } } }
             item { Toggle("Attributes", null, s.dumpAttribute) { vm.updateSettings { it.copy(dumpAttribute = !it.dumpAttribute) } } }
             item { Toggle("Field offsets", null, s.dumpFieldOffset) { vm.updateSettings { it.copy(dumpFieldOffset = !it.dumpFieldOffset) } } }
-            item { Toggle("Method offsets (RVA)", null, s.dumpMethodOffset) { vm.updateSettings { it.copy(dumpMethodOffset = !it.dumpMethodOffset) } } }
+            item { Toggle("Method offsets", null, s.dumpMethodOffset) { vm.updateSettings { it.copy(dumpMethodOffset = !it.dumpMethodOffset) } } }
             item { Toggle("TypeDefIndex comments", null, s.dumpTypeDefIndex) { vm.updateSettings { it.copy(dumpTypeDefIndex = !it.dumpTypeDefIndex) } } }
 
             item { Group("Extra outputs") }
@@ -109,13 +109,13 @@ fun SettingsScreen(vm: MainViewModel) {
                 vm.updateSettings { it.copy(memoryDump = !it.memoryDump) }
             } }
             if (s.memoryDump) {
-                item { Field(s.dumpBaseAddress, "Base address (hex)", "0x7100000000") { v -> vm.updateSettings { it.copy(dumpBaseAddress = v) } } }
+                item { Field(s.dumpBaseAddress, "Base address", "0x7100000000") { v -> vm.updateSettings { it.copy(dumpBaseAddress = v) } } }
                 item { Toggle("No redirected pointer", "Skip the pointer reload step", s.noRedirectedPointer) {
                     vm.updateSettings { it.copy(noRedirectedPointer = !it.noRedirectedPointer) }
                 } }
             }
-            item { Field(s.codeRegistration, "CodeRegistration (hex)", "0x0 = auto") { v -> vm.updateSettings { it.copy(codeRegistration = v) } } }
-            item { Field(s.metadataRegistration, "MetadataRegistration (hex)", "0x0 = auto") { v -> vm.updateSettings { it.copy(metadataRegistration = v) } } }
+            item { Field(s.codeRegistration, "CodeRegistration", "0x0") { v -> vm.updateSettings { it.copy(codeRegistration = v) } } }
+            item { Field(s.metadataRegistration, "MetadataRegistration", "0x0") { v -> vm.updateSettings { it.copy(metadataRegistration = v) } } }
 
             item { Group("Output") }
             item {
@@ -195,7 +195,7 @@ fun SettingsScreen(vm: MainViewModel) {
                     Column(Modifier.weight(1f)) {
                         Text("Dump location", style = MaterialTheme.typography.bodyLarge)
                         Text(
-                            if (s.outputPath.isEmpty()) "App data only" else s.outputPath,
+                            if (s.outputPath.isEmpty()) "App data" else s.outputPath,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -260,10 +260,10 @@ fun SettingsScreen(vm: MainViewModel) {
             item { Group("About") }
             item {
                 Column(Modifier.padding(vertical = 8.dp)) {
-                    Text("Hexa · IL2CPP workbench", style = MaterialTheme.typography.titleSmall)
+                    Text("Hexa · See the code beneath", style = MaterialTheme.typography.titleSmall)
                     Text("v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(6.dp))
-                    Text("Kotlin port of Perfare's Il2CppDumper 6.7.46. See PC_PARITY.md for gaps vs the desktop tool.", 
+                    Text("Hexa port of Perfare's Il2CppDumper 6.7.46.", 
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }

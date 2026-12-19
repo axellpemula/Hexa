@@ -147,7 +147,7 @@ class MainViewModel : ViewModel() {
         viewModelScope.launch {
             val scan = withContext(Dispatchers.IO) { scanCache[appInfo.packageName] ?: appsRepo.scan(appInfo).also { scanCache[appInfo.packageName] = it } }
             if (scan == null || !scan.isIl2Cpp) {
-                onError(if (scan?.isMono == true) "${appInfo.label} is a Mono Unity app (no IL2CPP)." else "No IL2CPP content found in ${appInfo.label}.")
+                onError(if (scan?.isMono == true) "${appInfo.label} is a Mono Unity app no IL2CPP." else "No IL2CPP content found in ${appInfo.label}.")
                 return@launch
             }
             DumpService.start(app, DumpInput.App(appInfo, scan), settings.value.toDumpConfig())
