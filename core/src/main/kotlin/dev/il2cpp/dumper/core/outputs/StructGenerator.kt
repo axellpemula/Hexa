@@ -423,7 +423,8 @@ class StructGenerator(private val executor: Il2CppExecutor, private val logger: 
             24.1 -> HeaderConstants.HeaderV241
             24.2, 24.3, 24.4, 24.5 -> HeaderConstants.HeaderV242
             27.0, 27.1, 27.2 -> HeaderConstants.HeaderV27
-            29.0, 29.1, 31.0 -> HeaderConstants.HeaderV29
+            // v39's runtime C structs are unchanged from v29; only the on-disk metadata format differs.
+            29.0, 29.1, 31.0, 39.0 -> HeaderConstants.HeaderV29
             else -> {
                 logger.log("WARNING: This il2cpp version [${Il2Cpp.fmtVersion(il2Cpp.version)}] does not support generating .h files")
                 arraySpoolFile.delete()

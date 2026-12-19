@@ -49,7 +49,7 @@ The following inventory describes the primary `app/` Kotlin implementation.
 Il2CppDumperDroid/
 ├── core/                    Pure Kotlin/JVM port of Il2CppDumper (no Android deps)
 │   ├── …/core/io            Little-endian BinaryStream, UTF-8 writer matching .NET
-│   ├── …/core/il2cpp        Metadata + Il2Cpp readers (v16–v31)
+│   ├── …/core/il2cpp        Metadata + Il2Cpp readers (v16–v31 and v39 / Unity 6)
 │   ├── …/core/formats       ELF32/64, Mach-O (+FAT), PE, NSO (+LZ4), WebAssembly
 │   ├── …/core/outputs       dump.cs / il2cpp.h / script.json writers
 │   ├── …/core/extra         APK/ZIP reader, code generators, diff, search, index
@@ -91,7 +91,9 @@ IL2CPP_SAMPLES=/path/to/samples ./gradlew :core:test
 
 The upstream project documents checks against the C# `Il2CppDumper 6.7.46` for metadata
 **v24, v24.2, v27.1, v29 and v31**. Those sample comparisons were not independently rerun in
-this workspace. The local Gradle test attempt could not finish because the daemon timed out or
+this workspace. **v39 (Unity 6)** support was written here after studying public references
+(the format changes are documented in open-source pull requests); it is verified against a
+synthetic v39 fixture in CI, not yet against a real Unity 6 game dump. The local Gradle test attempt could not finish because the daemon timed out or
 exited under the available memory limit. See `SECURITY_REVIEW.md` for what was and was not
 verified here.
 

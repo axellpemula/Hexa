@@ -62,7 +62,7 @@ fun SettingsScreen(vm: MainViewModel) {
         topBar = { androidx.compose.material3.TopAppBar(title = { Text("Settings") }) },
         containerColor = MaterialTheme.colorScheme.background,
     ) { pad ->
-        LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = pad.calculateTopPadding(), bottom = 120.dp)) {
+        LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = pad.calculateTopPadding(), bottom = 24.dp)) {
             item { Group("Appearance") }
             item {
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {

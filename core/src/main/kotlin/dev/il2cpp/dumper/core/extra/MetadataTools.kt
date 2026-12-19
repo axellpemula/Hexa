@@ -27,13 +27,15 @@ object MetadataTools {
     /** Total byte size described by the header = end of its furthest section. */
     fun dataSize(buf: ByteBuffer, version: Double): Long {
         val size = Il2CppGlobalMetadataHeader.size(version)
+        // v39 turned every (offset,size) pair into an (offset,size,count) triple.
+        val stride = if (version >= 39.0) 12 else 8
         var max = 0L
         var p = 8
-        while (p + 8 <= size && p + 8 <= buf.limit()) {
+        while (p + stride <= size && p + stride <= buf.limit()) {
             val off = u32(buf, p)
             val len = buf.getInt(p + 4).toLong()
             if (len > 0) max = maxOf(max, off + len)
-            p += 8
+            p += stride
         }
         return max
     }
@@ -49,7 +51,7 @@ object MetadataTools {
         if (magic != MAGIC) {
             notes.add("Not a standard il2cpp metadata header (magic 0x${java.lang.Long.toHexString(magic).uppercase()}).")
         }
-        if (version !in 16..31) notes.add("Unsupported version field: $version")
+        if (!isSupportedMetadataVersion(version)) notes.add("Unsupported version field: $version")
         return try {
             val md = Metadata(buf)
             val size = dataSize(buf, md.version)
@@ -68,7 +70,7 @@ object MetadataTools {
             )
         } catch (e: Exception) {
             notes.add(e.message ?: e.toString())
-            Report(false, if (version in 16..31) version else null, null, 0, 0, 0, 0, 0, 0, notes)
+            Report(false, if (isSupportedMetadataVersion(version)) version else null, null, 0, 0, 0, 0, 0, 0, notes)
         }
     }
 }

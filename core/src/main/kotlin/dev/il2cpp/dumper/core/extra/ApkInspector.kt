@@ -37,6 +37,26 @@ data class ApkScanResult(
 
     fun bestMetadata(): MetadataCandidate? =
         metadata.firstOrNull { it.looksValid && !it.renamed } ?: metadata.firstOrNull { it.looksValid } ?: metadata.firstOrNull()
+
+    /**
+     * Combines results from several APKs of the same package (base + splits): a split game
+     * often keeps global-metadata.dat in the base APK while libil2cpp.so sits in the ABI
+     * split — or the other way around. Neither result is complete on its own.
+     */
+    fun merge(other: ApkScanResult): ApkScanResult {
+        val mergedLibs = (libs + other.libs)
+            .distinctBy { it.abi to it.path }
+            .sortedBy { ApkInspector.ABI_ORDER.indexOf(it.abi).let { i -> if (i < 0) 99 else i } }
+        val mergedMetas = (metadata + other.metadata).distinctBy { it.path to it.size }
+        return ApkScanResult(
+            mergedLibs,
+            mergedMetas,
+            unityVersion ?: other.unityVersion,
+            isMono || other.isMono,
+            (nestedApks + other.nestedApks).distinct(),
+            (gameAssemblies + other.gameAssemblies).distinct(),
+        )
+    }
 }
 
 /**

@@ -5,6 +5,7 @@ import dev.il2cpp.dumper.core.extra.SeekableSource
 import dev.il2cpp.dumper.core.extra.ZipReader
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
@@ -96,5 +97,48 @@ class ApkInspectorTest {
         assertTrue(m.renamed)
         assertEquals("assets/bin/Data/Managed/Resources/blob.bytes", m.path.name)
         file.delete()
+    }
+
+    @Test
+    fun mergeCombinesMetadataFromBaseWithLibFromSplit() {
+        val base = zip(listOf(
+            Triple("AndroidManifest.xml", ByteArray(10), false),
+            Triple("assets/bin/Data/Managed/Metadata/global-metadata.dat", metadataHead, false),
+            Triple("assets/bin/Data/globalgamemanagers", "xxxx\u0000\u00002022.3.21f1\u0000".toByteArray(), false),
+        ))
+        val split = zip(listOf(Triple("lib/arm64-v8a/libil2cpp.so", ByteArray(10000) { (it * 31).toByte() }, true)))
+        val baseFile = Files.createTempFile("base", ".apk").toFile().apply { writeBytes(base) }
+        val splitFile = Files.createTempFile("split", ".apk").toFile().apply { writeBytes(split) }
+        try {
+            val baseScan = ApkInspector.scan(baseFile)
+            // The base APK alone has metadata but no library — the pre-merge failure mode.
+            assertNull(baseScan.bestLib(ApkInspector.ABI_ORDER))
+            val merged = baseScan.merge(ApkInspector.scan(splitFile))
+            assertTrue(merged.isIl2Cpp)
+            assertEquals("arm64-v8a", merged.bestLib(ApkInspector.ABI_ORDER)!!.abi)
+            assertEquals(29, merged.bestMetadata()!!.version)
+            assertEquals("2022.3.21f1", merged.unityVersion)
+        } finally {
+            baseFile.delete(); splitFile.delete()
+        }
+    }
+
+    @Test
+    fun mergePrefersPreferredAbiAcrossSplits() {
+        val base = zip(listOf(
+            Triple("lib/armeabi-v7a/libil2cpp.so", ByteArray(5000), false),
+            Triple("assets/bin/Data/Managed/Metadata/global-metadata.dat", metadataHead, false),
+        ))
+        val split = zip(listOf(Triple("lib/arm64-v8a/libil2cpp.so", ByteArray(9000), false)))
+        val baseFile = Files.createTempFile("base32", ".apk").toFile().apply { writeBytes(base) }
+        val splitFile = Files.createTempFile("split64", ".apk").toFile().apply { writeBytes(split) }
+        try {
+            val merged = ApkInspector.scan(baseFile).merge(ApkInspector.scan(splitFile))
+            assertEquals(2, merged.libs.size)
+            assertEquals("arm64-v8a", merged.bestLib(ApkInspector.ABI_ORDER)!!.abi)
+            assertEquals(29, merged.bestMetadata()!!.version)
+        } finally {
+            baseFile.delete(); splitFile.delete()
+        }
     }
 }
