@@ -108,7 +108,7 @@ object SyntheticMetadata {
         empty(); empty()                                       // parameters, fields
         empty(); empty(); empty()                              // genericParameters, constraints, containers
         empty(); empty()                                       // nestedTypes, interfaces
-        empty(); empty(); empty()                              // vtableMethods, interfaceOffsets
+        empty(); empty()                                       // vtableMethods, interfaceOffsets
         triple(typeDefsOffset, typeDefsSize, 2)                // typeDefinitions
         triple(imagesOffset, imagesSize, 1)                    // images
         empty()                                                // assemblies
