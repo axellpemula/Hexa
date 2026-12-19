@@ -83,13 +83,23 @@ jobs:
           BT="$(ls -d "$ANDROID_SDK_ROOT"/build-tools/* | sort -V | tail -n 1)"
           "$BT/apksigner" verify --verbose --print-certs "$APK" > debug-signature.log 2>&1 || VERIFY_STATUS=$?
           cat debug-signature.log
-          test "${VERIFY_STATUS:-0}" -eq 0
-          grep -Fq "Verified using v1 scheme (JAR signing): true" debug-signature.log
-          grep -Fq "Verified using v2 scheme (APK Signature Scheme v2): true" debug-signature.log
-          grep -Fq "Verified using v3 scheme (APK Signature Scheme v3): true" debug-signature.log
+          grep '^Verified using' debug-signature.log | while IFS= read -r line; do echo "::notice::$line"; done
+          {
+            echo "### Debug APK signature report"
+            echo
+            echo '```text'
+            cat debug-signature.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          VERIFY_FAILED=0
+          test "${VERIFY_STATUS:-0}" -eq 0 || VERIFY_FAILED=1
+          grep -Fq "Verified using v1 scheme (JAR signing): true" debug-signature.log || { echo "::error::Debug APK v1 signature verification failed"; VERIFY_FAILED=1; }
+          grep -Fq "Verified using v2 scheme (APK Signature Scheme v2): true" debug-signature.log || { echo "::error::Debug APK v2 signature verification failed"; VERIFY_FAILED=1; }
+          grep -Fq "Verified using v3 scheme (APK Signature Scheme v3): true" debug-signature.log || { echo "::error::Debug APK v3 signature verification failed"; VERIFY_FAILED=1; }
           "$BT/aapt2" dump badging "$APK" | tee badging.log
-          grep -q "launchable-activity" badging.log
-          grep -q "application-icon" badging.log
+          grep -q "launchable-activity" badging.log || VERIFY_FAILED=1
+          grep -q "application-icon" badging.log || VERIFY_FAILED=1
+          test "$VERIFY_FAILED" -eq 0
 
       # Run logs come from a host some environments cannot reach;
       # surface the actual compiler/build errors as annotations instead.
@@ -115,18 +125,30 @@ jobs:
           if-no-files-found: ignore
 
       - name: Verify release APK signature schemes and badging
+        if: always()
         run: |
           APK=app/build/outputs/apk/release/app-release.apk
+          if [ ! -f "$APK" ]; then echo "::warning::Release APK is unavailable; build did not complete"; exit 0; fi
           BT="$(ls -d "$ANDROID_SDK_ROOT"/build-tools/* | sort -V | tail -n 1)"
           "$BT/apksigner" verify --verbose --print-certs "$APK" > release-signature.log 2>&1 || VERIFY_STATUS=$?
           cat release-signature.log
-          test "${VERIFY_STATUS:-0}" -eq 0
-          grep -Fq "Verified using v1 scheme (JAR signing): true" release-signature.log
-          grep -Fq "Verified using v2 scheme (APK Signature Scheme v2): true" release-signature.log
-          grep -Fq "Verified using v3 scheme (APK Signature Scheme v3): true" release-signature.log
+          grep '^Verified using' release-signature.log | while IFS= read -r line; do echo "::notice::$line"; done
+          {
+            echo "### Release APK signature report"
+            echo
+            echo '```text'
+            cat release-signature.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          VERIFY_FAILED=0
+          test "${VERIFY_STATUS:-0}" -eq 0 || VERIFY_FAILED=1
+          grep -Fq "Verified using v1 scheme (JAR signing): true" release-signature.log || { echo "::error::Release APK v1 signature verification failed"; VERIFY_FAILED=1; }
+          grep -Fq "Verified using v2 scheme (APK Signature Scheme v2): true" release-signature.log || { echo "::error::Release APK v2 signature verification failed"; VERIFY_FAILED=1; }
+          grep -Fq "Verified using v3 scheme (APK Signature Scheme v3): true" release-signature.log || { echo "::error::Release APK v3 signature verification failed"; VERIFY_FAILED=1; }
           "$BT/aapt2" dump badging "$APK" | tee badging-release.log
-          grep -q "launchable-activity" badging-release.log
-          grep -q "application-icon" badging-release.log
+          grep -q "launchable-activity" badging-release.log || VERIFY_FAILED=1
+          grep -q "application-icon" badging-release.log || VERIFY_FAILED=1
+          test "$VERIFY_FAILED" -eq 0
 
       - name: Upload signature verification logs
         if: always()
