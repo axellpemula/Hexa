@@ -96,7 +96,7 @@ fun AppsScreen(vm: MainViewModel) {
                     }
                 }
             } else {
-                LazyColumn(contentPadding = PaddingValues(bottom = 120.dp)) {
+                LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
                     items(filtered, key = { it.packageName }) { app ->
                         AppRow(app, onClick = {
                             vm.startAppDump(app) { msg -> snackbar = msg }

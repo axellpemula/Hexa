@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -62,7 +63,12 @@ fun SettingsScreen(vm: MainViewModel) {
         topBar = { androidx.compose.material3.TopAppBar(title = { Text("Settings") }) },
         containerColor = MaterialTheme.colorScheme.background,
     ) { pad ->
-        LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = pad.calculateTopPadding(), bottom = 120.dp)) {
+        // imePadding keeps the viewport above the keyboard so a focused field is
+        // scrolled in front of it instead of ending up behind it.
+        LazyColumn(
+            modifier = Modifier.imePadding(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = pad.calculateTopPadding(), bottom = 24.dp),
+        ) {
             item { Group("Appearance") }
             item {
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {

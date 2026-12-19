@@ -8,7 +8,9 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
@@ -34,54 +36,56 @@ fun AppShell(vm: MainViewModel) {
     val showBottomBar = current is Screen.Home || current is Screen.Apps || current is Screen.Settings
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        Box(Modifier.fillMaxSize()) {
-            AnimatedContent(
-                targetState = current,
-                transitionSpec = {
-                    val forward = targetState.depth() >= initialState.depth()
-                    val dir = if (forward) 1 else -1
-                    (slideInHorizontally { it / 6 * dir } + fadeIn()) togetherWith
-                        (slideOutHorizontally { -it / 6 * dir } + fadeOut()) using SizeTransform(clip = false)
-                },
-                label = "screen",
-            ) { screen ->
-                when (screen) {
-                    is Screen.Home -> HomeScreen(vm)
-                    is Screen.Apps -> AppsScreen(vm)
-                    is Screen.Running -> RunningScreen(vm)
-                    is Screen.Settings -> SettingsScreen(vm)
-                    is Screen.DumpDetail -> DumpDetailScreen(vm, screen.id)
-                    is Screen.ClassBrowser -> ClassBrowserScreen(vm, screen.id)
-                    is Screen.TypeDetail -> TypeDetailScreen(vm, screen.id, screen.typeDefIndex)
-                    is Screen.Viewer -> ViewerScreen(vm, screen.id, screen.fileName)
-                    is Screen.DiffPicker -> DiffPickerScreen(vm)
-                    is Screen.DiffResult -> DiffResultScreen(vm, screen.oldId, screen.newId)
-                    is Screen.Doctor -> MetadataDoctorScreen(vm, screen.metaUri)
+        Column(Modifier.fillMaxSize()) {
+            // Content sits ABOVE the nav bar so focused input fields (bringIntoView)
+            // can never scroll underneath it.
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                AnimatedContent(
+                    targetState = current,
+                    transitionSpec = {
+                        val forward = targetState.depth() >= initialState.depth()
+                        val dir = if (forward) 1 else -1
+                        (slideInHorizontally { it / 6 * dir } + fadeIn()) togetherWith
+                            (slideOutHorizontally { -it / 6 * dir } + fadeOut()) using SizeTransform(clip = false)
+                    },
+                    label = "screen",
+                ) { screen ->
+                    when (screen) {
+                        is Screen.Home -> HomeScreen(vm)
+                        is Screen.Apps -> AppsScreen(vm)
+                        is Screen.Running -> RunningScreen(vm)
+                        is Screen.Settings -> SettingsScreen(vm)
+                        is Screen.DumpDetail -> DumpDetailScreen(vm, screen.id)
+                        is Screen.ClassBrowser -> ClassBrowserScreen(vm, screen.id)
+                        is Screen.TypeDetail -> TypeDetailScreen(vm, screen.id, screen.typeDefIndex)
+                        is Screen.Viewer -> ViewerScreen(vm, screen.id, screen.fileName)
+                        is Screen.DiffPicker -> DiffPickerScreen(vm)
+                        is Screen.DiffResult -> DiffResultScreen(vm, screen.oldId, screen.newId)
+                        is Screen.Doctor -> MetadataDoctorScreen(vm, screen.metaUri)
+                    }
                 }
             }
 
             if (showBottomBar) {
-                androidx.compose.foundation.layout.Column(Modifier.align(androidx.compose.ui.Alignment.BottomCenter)) {
-                    NavigationBar {
-                        NavigationBarItem(
-                            selected = current is Screen.Home,
-                            onClick = { vm.popTo(Screen.Home) },
-                            icon = { Icon(Icons.Rounded.Home, null) },
-                            label = { Text("Home") },
-                        )
-                        NavigationBarItem(
-                            selected = current is Screen.Apps,
-                            onClick = { if (current !is Screen.Apps) { vm.popTo(Screen.Home); vm.navigate(Screen.Apps) } },
-                            icon = { Icon(Icons.Rounded.Apps, null) },
-                            label = { Text("Apps") },
-                        )
-                        NavigationBarItem(
-                            selected = current is Screen.Settings,
-                            onClick = { if (current !is Screen.Settings) { vm.popTo(Screen.Home); vm.navigate(Screen.Settings) } },
-                            icon = { Icon(Icons.Rounded.Settings, null) },
-                            label = { Text("Settings") },
-                        )
-                    }
+                NavigationBar {
+                    NavigationBarItem(
+                        selected = current is Screen.Home,
+                        onClick = { vm.popTo(Screen.Home) },
+                        icon = { Icon(Icons.Rounded.Home, null) },
+                        label = { Text("Home") },
+                    )
+                    NavigationBarItem(
+                        selected = current is Screen.Apps,
+                        onClick = { if (current !is Screen.Apps) { vm.popTo(Screen.Home); vm.navigate(Screen.Apps) } },
+                        icon = { Icon(Icons.Rounded.Apps, null) },
+                        label = { Text("Apps") },
+                    )
+                    NavigationBarItem(
+                        selected = current is Screen.Settings,
+                        onClick = { if (current !is Screen.Settings) { vm.popTo(Screen.Home); vm.navigate(Screen.Settings) } },
+                        icon = { Icon(Icons.Rounded.Settings, null) },
+                        label = { Text("Settings") },
+                    )
                 }
             }
         }
