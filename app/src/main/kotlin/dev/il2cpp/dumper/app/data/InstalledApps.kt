@@ -5,6 +5,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
 import dev.il2cpp.dumper.core.extra.ApkInspector
+import dev.il2cpp.dumper.core.extra.ApkScanResult
 import java.io.File
 
 data class InstalledApp(
@@ -73,16 +74,25 @@ class InstalledAppsRepository(private val context: Context) {
         return null
     }
 
+    /**
+     * Scans every APK of the package (base + splits) and MERGES the results: a split game
+     * often keeps global-metadata.dat in the base APK while libil2cpp.so sits in the ABI
+     * split, so stopping at the first APK with any il2cpp content used to miss the other half.
+     */
     fun scan(app: InstalledApp): dev.il2cpp.dumper.core.extra.ApkScanResult? {
+        var merged: ApkScanResult? = null
         for (apk in app.allApks) {
             val r = runCatching { ApkInspector.scan(apk) }.getOrNull() ?: continue
-            if (r.isIl2Cpp) return r
+            merged = merged?.merge(r) ?: r
         }
-        // fall back to extracted native libs
-        val lib = app.nativeLibDir?.let { File(it, "libil2cpp.so") }
-        if (lib?.exists() == true) {
-            return runCatching { ApkInspector.scan(app.baseApk) }.getOrNull()
+        if (merged == null || !merged.isIl2Cpp) {
+            // fall back to extracted native libs
+            val lib = app.nativeLibDir?.let { File(it, "libil2cpp.so") }
+            if (lib?.exists() == true) {
+                val base = runCatching { ApkInspector.scan(app.baseApk) }.getOrNull()
+                if (base != null) merged = merged?.merge(base) ?: base
+            }
         }
-        return null
+        return merged
     }
 }

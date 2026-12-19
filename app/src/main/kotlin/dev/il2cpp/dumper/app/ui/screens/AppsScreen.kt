@@ -132,7 +132,8 @@ private fun AppRow(app: InstalledApp, onClick: () -> Unit) {
     ListItem(
         headlineContent = { Text(app.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
-            Text("${app.packageName}${if (app.versionName.isNotEmpty()) "  ·  ${app.versionName}" else ""}",
+            val splits = if (app.splitApks.isNotEmpty()) "  ·  ${app.splitApks.size} splits" else ""
+            Text("${app.packageName}${if (app.versionName.isNotEmpty()) "  ·  ${app.versionName}" else ""}$splits",
                 fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         },
