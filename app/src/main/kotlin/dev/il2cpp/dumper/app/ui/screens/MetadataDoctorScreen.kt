@@ -139,7 +139,9 @@ fun MetadataDoctorScreen(vm: MainViewModel, metaUri: String?) {
                 }
                 extra = when {
                     cancelRequested -> ExtraState.Idle
-                    result.isSuccess -> ExtraState.SoDone(result.getOrNull())
+                    result.isSuccess -> ExtraState.SoDone(
+                        result.getOrNull() ?: MetadataDoctor.SoKeySearch.NotFound("Key search failed.")
+                    )
                     else -> ExtraState.Error(result.exceptionOrNull()?.message ?: "Key search failed.")
                 }
             }
@@ -289,17 +291,23 @@ fun MetadataDoctorScreen(vm: MainViewModel, metaUri: String?) {
             when (val e = extra) {
                 is ExtraState.Idle -> {}
                 is ExtraState.Running -> item { RunningCard(e) { cancelRequested = true } }
-                is ExtraState.SoDone -> item {
-                    val rec = e.recovery
-                    if (rec != null) {
-                        RecoveredCard(rec) {
-                            pendingBytes = rec.bytes
+                is ExtraState.SoDone -> when (val s = e.search) {
+                    is MetadataDoctor.SoKeySearch.Found -> item {
+                        RecoveredCard(s.recovery) {
+                            pendingBytes = s.recovery.bytes
                             saveLauncher.launch("global-metadata.dat")
                         }
-                    } else {
+                    }
+                    is MetadataDoctor.SoKeySearch.UnsupportedVersion -> item {
                         InfoCard(
-                            "No key found in libil2cpp.so",
-                            "The key isn't stored plainly there, or this isn't a simple repeating XOR. Next options: scan a process memory dump for the decrypted copy, or dump it from a rooted device.",
+                            "Key found — metadata v${s.version} not supported yet",
+                            "The key from this file decrypted the header to metadata v${s.version}, but this dumper supports v16–v31 only. That usually means a very new Unity — the version tables need updating before a dump can run.",
+                        )
+                    }
+                    is MetadataDoctor.SoKeySearch.NotFound -> item {
+                        InfoCard(
+                            "No key found in this file",
+                            s.reason + " Next options: scan a process memory dump for the decrypted copy, or dump it from a rooted device.",
                         )
                     }
                 }
@@ -339,7 +347,7 @@ private sealed interface DoctorState {
 private sealed interface ExtraState {
     data object Idle : ExtraState
     data class Running(val label: String, val fraction: Float?) : ExtraState
-    data class SoDone(val recovery: MetadataDoctor.Recovery?) : ExtraState
+    data class SoDone(val search: MetadataDoctor.SoKeySearch) : ExtraState
     data class CarveDone(val hits: List<MetadataCarver.Hit>) : ExtraState
     data class Error(val message: String) : ExtraState
 }

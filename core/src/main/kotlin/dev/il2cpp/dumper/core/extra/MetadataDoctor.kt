@@ -83,6 +83,17 @@ object MetadataDoctor {
 
     data class Recovery(val bytes: ByteArray, val version: Int, val method: String)
 
+    /** Outcome of [recoverWithSoKey]: a validated recovery, a found-but-newer version, or a diagnosed miss. */
+    sealed class SoKeySearch {
+        data class Found(val recovery: Recovery) : SoKeySearch()
+
+        /** The key decrypted the header, but the metadata version is above the supported range (16–31). */
+        data class UnsupportedVersion(val version: Int) : SoKeySearch()
+
+        /** No usable key; [reason] tells the user which stage failed and what to try next. */
+        data class NotFound(val reason: String) : SoKeySearch()
+    }
+
     private fun u32(b: ByteBuffer, off: Int): Long = b.getInt(off).toLong() and 0xFFFFFFFFL
 
     private fun entropyOf(bytes: ByteArray, sampleLimit: Int = 2 shl 20): Double {
@@ -262,16 +273,19 @@ object MetadataDoctor {
         maxMatches: Int = 4,
         progress: (Long) -> Unit = {},
         cancelled: () -> Boolean = { false },
-    ): Recovery? {
-        if (ct.size < 0x110 || ct.size < 8 || parses(ct)) return null
+    ): SoKeySearch {
+        if (ct.size < 0x110) return SoKeySearch.NotFound("The file is too small to be an encrypted metadata image (need at least 0x110 bytes).")
+        if (parses(ct)) return SoKeySearch.NotFound("This file already parses as clean metadata — nothing to recover.")
 
         // Key prefix per candidate version: ct[0..8) xor (magic + LE32(version)).
         // Bytes0..3 are version-independent,4..7 differ per version, so compare the head once
-        // and then sweep the16 possible version tails.
+        // and then sweep the version tails. Tails run to v40 (same detection range as ApkInspector)
+        // so a real key on a too-new metadata version is *found* and reported as unsupported
+        // instead of silently missing; the parser itself still accepts16..31 only.
         val ctHead = ByteBuffer.wrap(ct).order(ByteOrder.LITTLE_ENDIAN).getInt(0)
         val ctTail = ByteBuffer.wrap(ct).order(ByteOrder.LITTLE_ENDIAN).getInt(4)
         val head = ctHead xor MAGIC.toInt()
-        val tails = (16..31).map { v -> v to (ctTail xor v) }
+        val tails = (16..40).map { v -> v to (ctTail xor v) }
 
         // Stream the .so for any prefix occurrence (4-byte head compare, then the version tail).
         val matches = ArrayList<Pair<Long, Int>>()
@@ -301,7 +315,12 @@ object MetadataDoctor {
                 progress(prevEnd)
             }
         }
-        if (matches.isEmpty()) return null
+        if (cancelled()) return SoKeySearch.NotFound("Search cancelled.")
+        if (matches.isEmpty()) return SoKeySearch.NotFound(
+            "The plaintext prefix (magic + version) never appears in this file, so there's no known-plaintext anchor: " +
+                "the key isn't stored plainly here (try the .so of the exact same build, or another library such as libunity.so), " +
+                "or this isn't a repeating XOR aligned to the file start."
+        )
 
         // For each located key, sweep plausible periods: gate cheaply on the first bytes,
         // then fully decrypt and prove with a parse.
@@ -317,13 +336,16 @@ object MetadataDoctor {
                 }
             } ?: continue
             for (period in 8..SO_KEY_MAX_PERIOD) {
-                if (cancelled()) return null
+                if (cancelled()) return SoKeySearch.NotFound("Search cancelled.")
                 val gateLen = minOf(ct.size, 1024)
                 val gate = ByteArray(gateLen) { i -> (ct[i].toInt() xor keyWindow[i % period].toInt()).toByte() }
                 val gbuf = ByteBuffer.wrap(gate).order(ByteOrder.LITTLE_ENDIAN)
                 if (gbuf.getInt(0) != MAGIC.toInt()) continue
                 val gv = gbuf.getInt(4)
-                if (gv !in 16..31) continue
+                if (gv < 16 || gv > 40) continue
+                // The prefix decrypted cleanly but the version is newer than this dumper handles:
+                // the key IS there — say so instead of claiming it wasn't found.
+                if (gv > 31) return SoKeySearch.UnsupportedVersion(gv)
                 val headerSize = Il2CppGlobalMetadataHeader.size(gv.toDouble())
                 if (gateLen < headerSize + 8) continue
                 if (layoutScore(gbuf, gv.toDouble(), ct.size.toLong()) < 0.9) continue
@@ -331,11 +353,15 @@ object MetadataDoctor {
                 if (dataSize < headerSize || dataSize > ct.size) continue
                 val out = ByteArray(ct.size) { i -> (ct[i].toInt() xor keyWindow[i % period].toInt()).toByte() }
                 if (parses(out)) {
-                    return Recovery(out, gv, "repeating-key XOR (${period}B key found in libil2cpp.so)")
+                    return SoKeySearch.Found(Recovery(out, gv, "repeating-key XOR (${period}B key found in libil2cpp.so)"))
                 }
             }
         }
-        return null
+        return SoKeySearch.NotFound(
+            "The prefix was found in this file (${matches.size} spot(s)), but no repeating key up to ${SO_KEY_MAX_PERIOD}B " +
+                "reproduced a valid image — the keystream may not continue as plain bytes from there, or the encryption " +
+                "isn't a simple XOR from offset 0."
+        )
     }
 
     private fun skipFully(input: InputStream, n: Long) {
