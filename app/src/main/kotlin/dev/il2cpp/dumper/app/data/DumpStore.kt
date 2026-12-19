@@ -58,6 +58,8 @@ class DumpStore(context: Context) {
         private set
 
     private val moveLock = Any()
+    private val activeDumps = HashSet<File>()
+    private var pendingRoot: File? = null
 
     /** One-time move of dumps from the old internal location; call off the main thread, idempotent. */
     fun migrateLegacyNow() {
@@ -71,9 +73,10 @@ class DumpStore(context: Context) {
     fun setLocation(path: String): Boolean = synchronized(moveLock) {
         val target = if (path.isBlank()) appRoot else File(path)
         when {
-            target == root -> true
+            target == root -> { pendingRoot = null; true }
             !target.isDirectory && !target.mkdirs() -> false
             !canWrite(target) -> false
+            activeDumps.isNotEmpty() -> { pendingRoot = target; true }
             else -> {
                 moveDumps(root, target)
                 root = target
@@ -95,7 +98,7 @@ class DumpStore(context: Context) {
         if (from == to || !from.isDirectory) return
         val items = from.listFiles() ?: return
         for (item in items) {
-            if (!item.isDirectory || !File(item, DumpRecord.META).isFile) continue
+            if (item in activeDumps || !item.isDirectory || !File(item, DumpRecord.META).isFile) continue
             val dest = File(to, item.name)
             if (dest.exists()) continue
             if (!item.renameTo(dest)) {
@@ -106,7 +109,7 @@ class DumpStore(context: Context) {
         if (from.listFiles()?.isNotEmpty() != true) from.delete()
     }
 
-    fun newDumpDir(baseName: String): File {
+    fun newDumpDir(baseName: String): File = synchronized(moveLock) {
         val safe = baseName.replace(Regex("[^A-Za-z0-9._-]"), "_").take(60).ifEmpty { "dump" }
         var dir = File(root, "${safe}_${System.currentTimeMillis()}")
         var i = 1
@@ -117,7 +120,44 @@ class DumpStore(context: Context) {
                     "Check the output location in Settings → Output and its storage permission."
             )
         }
-        return dir
+        activeDumps.add(dir)
+        dir
+    }
+
+    /** Complete a dump and apply a location change that was requested while it was running. */
+    fun finishDumpDir(dir: File): File = synchronized(moveLock) {
+        activeDumps.remove(dir)
+        var completedDir = dir
+        val target = pendingRoot
+        if (target != null && activeDumps.isEmpty() && target != root) {
+            if (File(target, completedDir.name).exists() && completedDir.exists()) {
+                var suffix = 1
+                var renamed: File
+                do { renamed = File(root, "${completedDir.name}_$suffix") } while (renamed.exists() || File(target, renamed.name).exists())
+                if (!completedDir.renameTo(renamed)) return@synchronized completedDir
+                completedDir = renamed
+            }
+            applyPendingLocation()
+        }
+        val relocated = File(root, completedDir.name)
+        if (relocated.isDirectory) relocated else completedDir
+    }
+
+    /** Remove a failed/aborted output and apply any pending root change. */
+    fun discardDumpDir(dir: File) = synchronized(moveLock) {
+        activeDumps.remove(dir)
+        dir.deleteRecursively()
+        applyPendingLocation()
+    }
+
+    private fun applyPendingLocation() {
+        val target = pendingRoot ?: return
+        if (activeDumps.isNotEmpty()) return
+        pendingRoot = null
+        if (target != root) {
+            moveDumps(root, target)
+            root = target
+        }
     }
 
     fun list(): List<DumpRecord> = root.listFiles()

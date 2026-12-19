@@ -38,15 +38,15 @@ jobs:
           key: gradle-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', '**/*.gradle.kts') }}
           restore-keys: gradle-${{ runner.os }}-
 
-      # Debug stays one signed APK; release is signed with the committed
-      # keystore (signing/hexa-release.p12) for update continuity.
+      # Debug uses the standard debug key; release uses the existing release key
+      # for update continuity. Both variants explicitly enable APK Signature v1/v2/v3.
       # Split into two Gradle invocations so the release tasks (lint/desugar)
       # get a fresh JVM instead of piling onto the debug build's heap.
-      - name: Build debug APK (core tests + assembleDebug)
+      - name: Build debug APK (tests + assembleDebug)
         run: |
           set -o pipefail
           chmod +x gradlew
-          ./gradlew :core:test :app:assembleDebug --no-daemon 2>&1 | tee build.log
+          ./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug --no-daemon 2>&1 | tee build.log
 
       - name: Build release APK (assembleRelease)
         env:
@@ -58,13 +58,15 @@ jobs:
           set -o pipefail
           ./gradlew :app:assembleRelease --no-daemon 2>&1 | tee -a build.log
 
-      # Prove the debug signature and that the launcher icon resources
-      # actually resolved into the package.
-      - name: Verify APK signature and launcher icon
+      # Prove the debug APK contains all requested signature schemes and launcher resources.
+      - name: Verify debug APK signature schemes and launcher icon
         run: |
           APK=app/build/outputs/apk/debug/app-debug.apk
           BT="$(ls -d "$ANDROID_SDK_ROOT"/build-tools/* | sort -V | tail -n 1)"
-          "$BT/apksigner" verify --print-certs "$APK"
+          "$BT/apksigner" verify --verbose --print-certs "$APK" | tee debug-signature.log
+          grep -q "Verified using v1 scheme.*: true" debug-signature.log
+          grep -q "Verified using v2 scheme.*: true" debug-signature.log
+          grep -q "Verified using v3 scheme.*: true" debug-signature.log
           "$BT/aapt2" dump badging "$APK" | tee badging.log
           grep -q "launchable-activity" badging.log
           grep -q "application-icon" badging.log
@@ -100,11 +102,14 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Verify release APK signature and badging
+      - name: Verify release APK signature schemes and badging
         run: |
           APK=app/build/outputs/apk/release/app-release.apk
           BT="$(ls -d "$ANDROID_SDK_ROOT"/build-tools/* | sort -V | tail -n 1)"
-          "$BT/apksigner" verify --print-certs "$APK"
+          "$BT/apksigner" verify --verbose --print-certs "$APK" | tee release-signature.log
+          grep -q "Verified using v1 scheme.*: true" release-signature.log
+          grep -q "Verified using v2 scheme.*: true" release-signature.log
+          grep -q "Verified using v3 scheme.*: true" release-signature.log
           "$BT/aapt2" dump badging "$APK" | tee badging-release.log
           grep -q "launchable-activity" badging-release.log
           grep -q "application-icon" badging-release.log

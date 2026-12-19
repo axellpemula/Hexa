@@ -32,13 +32,32 @@ object DumpController {
     var cancelRequested = false
         private set
 
-    // request to start, picked up by the ViewModel which owns the coroutine scope
+    // Request consumed by DumpService when Android delivers its start command.
     @Volatile
-    var pending: Pair<DumpInput, Config>? = null
+    private var pending: Pair<DumpInput, Config>? = null
+    @Volatile
+    private var runActive = false
 
-    fun requestStart(input: DumpInput, config: Config) {
+    @Synchronized
+    fun requestStart(input: DumpInput, config: Config): Boolean {
+        if (runActive) return false
+        runActive = true
         cancelRequested = false
         pending = input to config
+        return true
+    }
+
+    @Synchronized
+    fun takePending(): Pair<DumpInput, Config>? = pending.also { pending = null }
+
+    @Synchronized
+    fun isBusy(): Boolean = runActive
+
+    @Synchronized
+    fun finishRun() {
+        pending = null
+        cancelRequested = false
+        runActive = false
     }
 
     fun cancel() {

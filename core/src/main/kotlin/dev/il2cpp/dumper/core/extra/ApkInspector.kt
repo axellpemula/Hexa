@@ -97,7 +97,7 @@ object ApkInspector {
                 if (unity == null && unityVersionFiles.any { name.endsWith(it) }) {
                     unity = runCatching { detectUnityVersion(reader.readHead(e, 4096)) }.getOrNull()
                 }
-                if (depth == 0 && (name.endsWith(".apk") || name.endsWith(".zip")) && !name.contains('/')) {
+                if (depth == 0 && (name.endsWith(".apk") || name.endsWith(".zip"))) {
                     val inner = runCatching { reader.openNested(e) }.getOrNull()
                     if (inner != null) {
                         nested.add(name)
