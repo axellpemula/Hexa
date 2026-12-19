@@ -396,7 +396,7 @@ object MetadataDoctor {
             }
         }
         return SoKeySearch.NotFound(
-            "Found ${candidates.size} raw/hex prefix candidate(s), but none of the repeating-key XOR periods up to " +
+            "Found ${candidates.size} raw/hex prefix candidate(s), but no repeating key XOR period up to " +
                 "$SO_KEY_MAX_PERIOD bytes produced metadata that passes the full parser. The key may be transformed, " +
                 "the XOR stream may start at a different phase, or another cipher may be in use."
         )
