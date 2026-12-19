@@ -68,15 +68,23 @@ object SyntheticMetadata {
 
     /**
      * A minimal but genuinely parseable metadata v39 (Unity 6) image: triple
-     * (offset,size,count) header, uint16-narrowed tables, a shared enum slot
-     * (parent/elementTypeIndex merged) and a sentinel string-literal list.
+     * (offset,size,count) header, variable-width indexes derived from the section
+     * counts, a shared enum slot (parent/elementTypeIndex merged) and a sentinel
+     * string-literal list.
+     *
+     * Defaults derive to defWidth=1 (2 typeDefs), typeWidth=2 (parameter/field
+     * sections are empty), gcWidth=1 - exercising1-byte indexes end to end.
+     * Pass [typeDefCount] >255 to exercise the2-byte TypeDefinitionIndex path.
      */
-    fun buildV39(): ByteArray {
-        val headerSize = 380 //8 +31 pairs ×12
+    fun buildV39(typeDefCount: Int = 2): ByteArray {
+        require(typeDefCount >= 2) { "need at least the two named typeDefs" }
+        val headerSize = 380 //8 +31 pairs *12
+        val defW = if (typeDefCount <= 0xFF) 1 else 2
+        val typeDefSize = 75 //68 +3*typeWidth(2) +gcWidth(1)
         val imagesOffset = headerSize
-        val imagesSize = 36
+        val imagesSize = 32 + 2 * defW
         val typeDefsOffset = imagesOffset + imagesSize
-        val typeDefsSize = 2 * 76
+        val typeDefsSize = typeDefCount * typeDefSize
         val stringLitOffset = typeDefsOffset + typeDefsSize
         val stringLitSize = 2 * 4 // one literal + the end sentinel
         val stringLitDataOffset = stringLitOffset + stringLitSize
@@ -109,7 +117,7 @@ object SyntheticMetadata {
         empty(); empty(); empty()                              // genericParameters, constraints, containers
         empty(); empty()                                       // nestedTypes, interfaces
         empty(); empty()                                       // vtableMethods, interfaceOffsets
-        triple(typeDefsOffset, typeDefsSize, 2)                // typeDefinitions
+        triple(typeDefsOffset, typeDefsSize, typeDefCount)                // typeDefinitions
         triple(imagesOffset, imagesSize, 1)                    // images
         empty()                                                // assemblies
         empty()                                                // fieldRefs
@@ -121,12 +129,13 @@ object SyntheticMetadata {
         empty()                                                // exportedTypeDefinitions
         check(b.position() == headerSize) { "header wrote ${b.position()} bytes, want $headerSize" }
 
-        // One image definition (36 bytes at v39: typeStart/typeCount are uint16).
+        // One image definition: typeStart/exportedTypeStart are TypeDefinitionIndex
+        // at the derived width (1 or2 bytes); typeCount stays uint32.
         b.putInt(1)      // nameIndex -> heap[1] = IMAGE_NAME
         b.putInt(0)      // assemblyIndex
-        b.putShort(0)    // typeStart
-        b.putShort(2)    // typeCount -> two type definitions below
-        b.putInt(0)      // exportedTypeStart
+        if (defW == 1) b.put(0.toByte()) else b.putShort(0)   // typeStart -> typeDefs[0]
+        b.putInt(typeDefCount) // typeCount -> type definitions below
+        if (defW == 1) b.put(0.toByte()) else b.putShort(0)   // exportedTypeStart
         b.putInt(0)      // exportedTypeCount
         b.putInt(0)      // entryPointIndex
         b.putInt(0)      // token
@@ -140,7 +149,7 @@ object SyntheticMetadata {
             b.putShort(byval.toShort())
             b.putShort(declaring.toShort())
             b.putShort(parent.toShort())
-            b.putShort(0xFFFF.toShort()) // genericContainerIndex: no value
+            b.put(0xFF.toByte()) // genericContainerIndex (width1):0xFF = no value
             b.putInt(0)                  // flags
             b.putInt(0); b.putInt(0); b.putInt(0); b.putInt(0) // field/method/event/property start
             b.putInt(0); b.putInt(0); b.putInt(0); b.putInt(0) // nested/interfaces/vtable/interfaceOffsets start
@@ -152,6 +161,9 @@ object SyntheticMetadata {
         typeDef(nameIndex = 21, namespaceIndex = 0, byval = 0, declaring = 0xFFFF, parent = 5, bitfield = 3, token = 0x02000001)
         // System.Enum itself: byvalTypeIndex7, not an enum.
         typeDef(nameIndex = 28, namespaceIndex = 33, byval = 7, declaring = 0xFFFF, parent = 0xFFFF, bitfield = 0, token = 0x02000002)
+        repeat(typeDefCount - 2) { i ->
+            typeDef(nameIndex = 1, namespaceIndex = 0, byval = 0, declaring = 0xFFFF, parent = 0xFFFF, bitfield = 0, token = 0x02000003 + i)
+        }
         check(b.position() == stringLitOffset)
 
         // String literals: sentinel-terminated offset list (v39 dropped the length field).

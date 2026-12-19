@@ -7,6 +7,17 @@ import java.nio.ByteOrder
 class EndOfStreamException(message: String = "Unable to read beyond the end of the stream.") : IOException(message)
 
 /**
+ * Widths in bytes of the variable-width index types used by metadata v38+:
+ * [type] = TypeIndex, [def] = TypeDefinitionIndex, [gc] = GenericContainerIndex,
+ * [param] = ParameterIndex. Pre-v39 metadata always uses [FIXED] (4 bytes).
+ */
+data class IndexWidths(val type: Int, val def: Int, val gc: Int, val param: Int) {
+    companion object {
+        @JvmField val FIXED = IndexWidths(4, 4, 4, 4)
+    }
+}
+
+/**
  * Sequential little-endian reader shared by [BinaryStream] (big files) and [ByteArrayReader] (small blobs).
  * Mirrors the subset of .NET BinaryReader used by Il2CppDumper.
  */
@@ -93,6 +104,8 @@ open class BinaryStream(buffer: ByteBuffer) : DataReader {
     @JvmField var version: Double = 0.0
     @JvmField var is32Bit: Boolean = false
     @JvmField var imageBase: Long = 0L
+    /** Set by [dev.il2cpp.dumper.core.il2cpp.Metadata] after reading a v39 header. */
+    @JvmField var indexWidths: IndexWidths = IndexWidths.FIXED
     private var pos: Long = 0L
 
     override var position: Long

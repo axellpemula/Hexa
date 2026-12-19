@@ -1,6 +1,7 @@
 package dev.il2cpp.dumper.core.il2cpp
 
 import dev.il2cpp.dumper.core.io.BinaryStream
+import dev.il2cpp.dumper.core.io.IndexWidths
 
 /*
  * Port of MetadataClass.cs. Every structure has an explicit reader that follows the
@@ -12,6 +13,20 @@ internal fun v(version: Double, min: Double = 0.0, max: Double = 99.0) = version
 
 /** v39 narrowed many indexes to uint16;0xFFFF is the "no value" sentinel and maps to -1. */
 internal fun widenIndexU16(raw: Int): Int = if (raw == 0xFFFF) -1 else raw
+
+/** v38+ index widths:1/2/4 bytes depending on how many objects of that kind exist. */
+internal fun indexWidthFor(count: Int): Int = when {
+    count <= 0xFF -> 1
+    count <= 0xFFFF -> 2
+    else -> 4
+}
+
+/** Reads one variable-width index (all-bits-one is the "no value" sentinel -> -1). */
+internal fun readIndex(s: BinaryStream, width: Int): Int = when (width) {
+    1 -> { val b = s.readByte() and 0xFF; if (b == 0xFF) -1 else b }
+    2 -> widenIndexU16(s.readUInt16())
+    else -> s.readInt32()
+}
 
 class Il2CppGlobalMetadataHeader {
     var sanity = 0L
@@ -53,6 +68,12 @@ class Il2CppGlobalMetadataHeader {
     var windowsRuntimeStringsOffset = 0; var windowsRuntimeStringsSize = 0
     var exportedTypeDefinitionsOffset = 0; var exportedTypeDefinitionsSize = 0
 
+    // v39 section counts actually needed to derive the variable index widths.
+    var parametersSectionCount = 0
+    var fieldsSectionCount = 0
+    var genericContainersSectionCount = 0
+    var typeDefinitionsSectionCount = 0
+
     companion object {
         fun read(s: BinaryStream): Il2CppGlobalMetadataHeader {
             val ver = s.version
@@ -69,16 +90,16 @@ class Il2CppGlobalMetadataHeader {
             h.fieldDefaultValuesOffset = s.readUInt32(); h.fieldDefaultValuesSize = s.readInt32(); if (v(ver, 39.0)) s.readInt32() /* count */
             h.fieldAndParameterDefaultValueDataOffset = s.readUInt32(); h.fieldAndParameterDefaultValueDataSize = s.readInt32(); if (v(ver, 39.0)) s.readInt32() /* count */
             h.fieldMarshaledSizesOffset = s.readInt32(); h.fieldMarshaledSizesSize = s.readInt32(); if (v(ver, 39.0)) s.readInt32() /* count */
-            h.parametersOffset = s.readUInt32(); h.parametersSize = s.readInt32(); if (v(ver, 39.0)) s.readInt32() /* count */
-            h.fieldsOffset = s.readUInt32(); h.fieldsSize = s.readInt32(); if (v(ver, 39.0)) s.readInt32() /* count */
+            h.parametersOffset = s.readUInt32(); h.parametersSize = s.readInt32(); if (v(ver, 39.0)) h.parametersSectionCount = s.readInt32()
+            h.fieldsOffset = s.readUInt32(); h.fieldsSize = s.readInt32(); if (v(ver, 39.0)) h.fieldsSectionCount = s.readInt32()
             h.genericParametersOffset = s.readUInt32(); h.genericParametersSize = s.readInt32(); if (v(ver, 39.0)) s.readInt32() /* count */
             h.genericParameterConstraintsOffset = s.readUInt32(); h.genericParameterConstraintsSize = s.readInt32(); if (v(ver, 39.0)) s.readInt32() /* count */
-            h.genericContainersOffset = s.readUInt32(); h.genericContainersSize = s.readInt32(); if (v(ver, 39.0)) s.readInt32() /* count */
+            h.genericContainersOffset = s.readUInt32(); h.genericContainersSize = s.readInt32(); if (v(ver, 39.0)) h.genericContainersSectionCount = s.readInt32()
             h.nestedTypesOffset = s.readUInt32(); h.nestedTypesSize = s.readInt32(); if (v(ver, 39.0)) s.readInt32() /* count */
             h.interfacesOffset = s.readUInt32(); h.interfacesSize = s.readInt32(); if (v(ver, 39.0)) s.readInt32() /* count */
             h.vtableMethodsOffset = s.readUInt32(); h.vtableMethodsSize = s.readInt32(); if (v(ver, 39.0)) s.readInt32() /* count */
             h.interfaceOffsetsOffset = s.readInt32(); h.interfaceOffsetsSize = s.readInt32(); if (v(ver, 39.0)) s.readInt32() /* count */
-            h.typeDefinitionsOffset = s.readUInt32(); h.typeDefinitionsSize = s.readInt32(); if (v(ver, 39.0)) s.readInt32() /* count */
+            h.typeDefinitionsOffset = s.readUInt32(); h.typeDefinitionsSize = s.readInt32(); if (v(ver, 39.0)) h.typeDefinitionsSectionCount = s.readInt32()
             if (v(ver, max = 24.1)) { h.rgctxEntriesOffset = s.readUInt32(); h.rgctxEntriesCount = s.readInt32() }
             h.imagesOffset = s.readUInt32(); h.imagesSize = s.readInt32(); if (v(ver, 39.0)) s.readInt32() /* count */
             h.assembliesOffset = s.readUInt32(); h.assembliesSize = s.readInt32(); if (v(ver, 39.0)) s.readInt32() /* count */
@@ -212,27 +233,27 @@ class Il2CppImageDefinition {
             val d = Il2CppImageDefinition()
             d.nameIndex = s.readUInt32()
             d.assemblyIndex = s.readInt32()
-            if (v(ver, 39.0)) {
-                d.typeStart = widenIndexU16(s.readUInt16())
-                d.typeCount = s.readUInt16().toLong()
-            } else {
-                d.typeStart = s.readInt32()
-                d.typeCount = s.readUInt32()
+            d.typeStart = if (v(ver, 39.0)) readIndex(s, s.indexWidths.def) else s.readInt32()
+            d.typeCount = s.readUInt32()
+            if (v(ver, 24.0)) {
+                d.exportedTypeStart = if (v(ver, 39.0)) readIndex(s, s.indexWidths.def) else s.readInt32()
+                d.exportedTypeCount = s.readUInt32()
             }
-            if (v(ver, 24.0)) { d.exportedTypeStart = s.readInt32(); d.exportedTypeCount = s.readUInt32() }
             d.entryPointIndex = s.readInt32()
             if (v(ver, 19.0)) d.token = s.readUInt32()
             if (v(ver, 24.1)) { d.customAttributeStart = s.readInt32(); d.customAttributeCount = s.readUInt32() }
             return d
         }
 
-        fun size(ver: Double): Int {
+        fun size(ver: Double, widths: IndexWidths = IndexWidths.FIXED): Int {
+            // v39: typeStart/exportedTypeStart are TypeDefinitionIndex (variable width),
+            // typeCount stays uint32.
+            if (v(ver, 39.0)) return 32 + 2 * widths.def
             var size = 16
             if (v(ver, 24.0)) size += 8
             size += 4
             if (v(ver, 19.0)) size += 4
             if (v(ver, 24.1)) size += 8
-            if (v(ver, 39.0)) size -= 4 // typeStart/typeCount are uint16 at v39
             return size
         }
     }
@@ -284,15 +305,15 @@ class Il2CppTypeDefinition {
             t.nameIndex = s.readUInt32()
             t.namespaceIndex = s.readUInt32()
             if (v(ver, max = 24.0)) t.customAttributeIndex = s.readInt32()
-            t.byvalTypeIndex = if (v(ver, 39.0)) widenIndexU16(s.readUInt16()) else s.readInt32()
+            t.byvalTypeIndex = if (v(ver, 39.0)) readIndex(s, s.indexWidths.type) else s.readInt32()
             if (v(ver, max = 24.5)) t.byrefTypeIndex = s.readInt32()
-            t.declaringTypeIndex = if (v(ver, 39.0)) widenIndexU16(s.readUInt16()) else s.readInt32()
-            t.parentIndex = if (v(ver, 39.0)) widenIndexU16(s.readUInt16()) else s.readInt32()
-            // v39 dropped elementTypeIndex: for enums the parent slot carries the underlying
+            t.declaringTypeIndex = if (v(ver, 39.0)) readIndex(s, s.indexWidths.type) else s.readInt32()
+            t.parentIndex = if (v(ver, 39.0)) readIndex(s, s.indexWidths.type) else s.readInt32()
+            // v33+ dropped elementTypeIndex: for enums the parent slot carries the underlying
             // type instead; Metadata.fixIndexesV39() splits the shared slot back apart.
-            if (v(ver, max = 38.0)) t.elementTypeIndex = s.readInt32()
+            if (v(ver, max = 31.0)) t.elementTypeIndex = s.readInt32()
             if (v(ver, max = 24.1)) { t.rgctxStartIndex = s.readInt32(); t.rgctxCount = s.readInt32() }
-            t.genericContainerIndex = if (v(ver, 39.0)) widenIndexU16(s.readUInt16()) else s.readInt32()
+            t.genericContainerIndex = if (v(ver, 39.0)) readIndex(s, s.indexWidths.gc) else s.readInt32()
             if (v(ver, max = 22.0)) { t.delegateWrapperFromManagedToNativeIndex = s.readInt32(); t.marshalingFunctionsIndex = s.readInt32() }
             if (v(ver, 21.0, 22.0)) { t.ccwFunctionIndex = s.readInt32(); t.guidIndex = s.readInt32() }
             t.flags = s.readUInt32()
@@ -317,7 +338,9 @@ class Il2CppTypeDefinition {
             return t
         }
 
-        fun size(ver: Double): Int {
+        fun size(ver: Double, widths: IndexWidths = IndexWidths.FIXED): Int {
+            // v39: no elementTypeIndex; byval/declaring/parent are TypeIndex, gc is GenericContainerIndex.
+            if (v(ver, 39.0)) return 68 + 3 * widths.type + widths.gc
             var size = 8
             if (v(ver, max = 24.0)) size += 4
             size += 4
@@ -329,7 +352,6 @@ class Il2CppTypeDefinition {
             if (v(ver, 21.0, 22.0)) size += 8
             size += 4 + 32 + 16 + 4
             if (v(ver, 19.0)) size += 4
-            if (v(ver, 39.0)) size -= 12 // no elementTypeIndex (-4), four indexes narrowed to uint16 (-8)
             return size
         }
     }
@@ -359,12 +381,12 @@ class Il2CppMethodDefinition {
             val ver = s.version
             val m = Il2CppMethodDefinition()
             m.nameIndex = s.readUInt32()
-            m.declaringType = if (v(ver, 39.0)) widenIndexU16(s.readUInt16()) else s.readInt32()
-            m.returnType = if (v(ver, 39.0)) widenIndexU16(s.readUInt16()) else s.readInt32()
+            m.declaringType = if (v(ver, 39.0)) readIndex(s, s.indexWidths.def) else s.readInt32()
+            m.returnType = if (v(ver, 39.0)) readIndex(s, s.indexWidths.type) else s.readInt32()
             if (v(ver, 31.0)) m.returnParameterToken = s.readInt32()
-            m.parameterStart = s.readInt32()
+            m.parameterStart = if (v(ver, 39.0)) readIndex(s, s.indexWidths.param) else s.readInt32()
             if (v(ver, max = 24.0)) m.customAttributeIndex = s.readInt32()
-            m.genericContainerIndex = if (v(ver, 39.0)) widenIndexU16(s.readUInt16()) else s.readInt32()
+            m.genericContainerIndex = if (v(ver, 39.0)) readIndex(s, s.indexWidths.gc) else s.readInt32()
             if (v(ver, max = 24.1)) {
                 m.methodIndex = s.readInt32()
                 m.invokerIndex = s.readInt32()
@@ -380,14 +402,14 @@ class Il2CppMethodDefinition {
             return m
         }
 
-        fun size(ver: Double): Int {
+        fun size(ver: Double, widths: IndexWidths = IndexWidths.FIXED): Int {
             var size = 12
             if (v(ver, 31.0)) size += 4
             size += 4
             if (v(ver, max = 24.0)) size += 4
             size += 4
             if (v(ver, max = 24.1)) size += 20
-            if (v(ver, 39.0)) size -= 6 // declaringType/returnType/genericContainerIndex are uint16
+            if (v(ver, 39.0)) return 16 + widths.def + widths.type + widths.param + widths.gc
             return size + 4 + 8
         }
     }
@@ -405,11 +427,12 @@ class Il2CppParameterDefinition {
             p.nameIndex = s.readUInt32()
             p.token = s.readUInt32()
             if (v(s.version, max = 24.0)) p.customAttributeIndex = s.readInt32()
-            p.typeIndex = if (v(s.version, 39.0)) widenIndexU16(s.readUInt16()) else s.readInt32()
+            p.typeIndex = if (v(s.version, 39.0)) readIndex(s, s.indexWidths.type) else s.readInt32()
             return p
         }
 
-        fun size(ver: Double) = 12 + (if (v(ver, max = 24.0)) 4 else 0) - (if (v(ver, 39.0)) 2 else 0)
+        fun size(ver: Double, widths: IndexWidths = IndexWidths.FIXED): Int =
+            if (v(ver, 39.0)) 8 + widths.type else 12 + (if (v(ver, max = 24.0)) 4 else 0)
     }
 }
 
@@ -423,13 +446,14 @@ class Il2CppFieldDefinition {
         fun read(s: BinaryStream): Il2CppFieldDefinition {
             val f = Il2CppFieldDefinition()
             f.nameIndex = s.readUInt32()
-            f.typeIndex = if (v(s.version, 39.0)) widenIndexU16(s.readUInt16()) else s.readInt32()
+            f.typeIndex = if (v(s.version, 39.0)) readIndex(s, s.indexWidths.type) else s.readInt32()
             if (v(s.version, max = 24.0)) f.customAttributeIndex = s.readInt32()
             if (v(s.version, 19.0)) f.token = s.readUInt32()
             return f
         }
 
-        fun size(ver: Double) = 8 + (if (v(ver, max = 24.0)) 4 else 0) + (if (v(ver, 19.0)) 4 else 0) - (if (v(ver, 39.0)) 2 else 0)
+        fun size(ver: Double, widths: IndexWidths = IndexWidths.FIXED): Int =
+            if (v(ver, 39.0)) 8 + widths.type else 8 + (if (v(ver, max = 24.0)) 4 else 0) + (if (v(ver, 19.0)) 4 else 0)
     }
 }
 
@@ -437,23 +461,25 @@ class Il2CppFieldDefaultValue(val fieldIndex: Int, val typeIndex: Int, val dataI
     companion object {
         fun read(s: BinaryStream): Il2CppFieldDefaultValue {
             val fieldIndex = s.readInt32()
-            val typeIndex = if (v(s.version, 39.0)) widenIndexU16(s.readUInt16()) else s.readInt32()
+            val typeIndex = if (v(s.version, 39.0)) readIndex(s, s.indexWidths.type) else s.readInt32()
             return Il2CppFieldDefaultValue(fieldIndex, typeIndex, s.readInt32())
         }
 
-        fun size(ver: Double): Int = if (v(ver, 39.0)) 10 else 12
+        fun size(ver: Double, widths: IndexWidths = IndexWidths.FIXED): Int =
+            if (v(ver, 39.0)) 8 + widths.type else 12
     }
 }
 
 class Il2CppParameterDefaultValue(val parameterIndex: Int, val typeIndex: Int, val dataIndex: Int) {
     companion object {
         fun read(s: BinaryStream): Il2CppParameterDefaultValue {
-            val parameterIndex = s.readInt32()
-            val typeIndex = if (v(s.version, 39.0)) widenIndexU16(s.readUInt16()) else s.readInt32()
+            val parameterIndex = if (v(s.version, 39.0)) readIndex(s, s.indexWidths.param) else s.readInt32()
+            val typeIndex = if (v(s.version, 39.0)) readIndex(s, s.indexWidths.type) else s.readInt32()
             return Il2CppParameterDefaultValue(parameterIndex, typeIndex, s.readInt32())
         }
 
-        fun size(ver: Double): Int = if (v(ver, 39.0)) 10 else 12
+        fun size(ver: Double, widths: IndexWidths = IndexWidths.FIXED): Int =
+            if (v(ver, 39.0)) widths.param + widths.type + 4 else 12
     }
 }
 
@@ -531,7 +557,7 @@ class Il2CppEventDefinition {
         fun read(s: BinaryStream): Il2CppEventDefinition {
             val e = Il2CppEventDefinition()
             e.nameIndex = s.readUInt32()
-            e.typeIndex = if (v(s.version, 39.0)) widenIndexU16(s.readUInt16()) else s.readInt32()
+            e.typeIndex = if (v(s.version, 39.0)) readIndex(s, s.indexWidths.type) else s.readInt32()
             e.add = s.readInt32()
             e.remove = s.readInt32()
             e.raise = s.readInt32()
@@ -540,7 +566,8 @@ class Il2CppEventDefinition {
             return e
         }
 
-        fun size(ver: Double) = 20 + (if (v(ver, max = 24.0)) 4 else 0) + (if (v(ver, 19.0)) 4 else 0) - (if (v(ver, 39.0)) 2 else 0)
+        fun size(ver: Double, widths: IndexWidths = IndexWidths.FIXED): Int =
+            if (v(ver, 39.0)) 20 + widths.type else 20 + (if (v(ver, max = 24.0)) 4 else 0) + (if (v(ver, 19.0)) 4 else 0)
     }
 }
 
@@ -554,11 +581,12 @@ class Il2CppGenericContainer(val ownerIndex: Int, val typeArgc: Int, val isMetho
 class Il2CppFieldRef(val typeIndex: Int, val fieldIndex: Int) {
     companion object {
         fun read(s: BinaryStream): Il2CppFieldRef {
-            val typeIndex = if (v(s.version, 39.0)) widenIndexU16(s.readUInt16()) else s.readInt32()
+            val typeIndex = if (v(s.version, 39.0)) readIndex(s, s.indexWidths.type) else s.readInt32()
             return Il2CppFieldRef(typeIndex, s.readInt32())
         }
 
-        fun size(ver: Double): Int = if (v(ver, 39.0)) 6 else 8
+        fun size(ver: Double, widths: IndexWidths = IndexWidths.FIXED): Int =
+            if (v(ver, 39.0)) 4 + widths.type else 8
     }
 }
 
@@ -572,11 +600,12 @@ class Il2CppGenericParameter(
 ) {
     companion object {
         fun read(s: BinaryStream): Il2CppGenericParameter {
-            val ownerIndex = if (v(s.version, 39.0)) widenIndexU16(s.readUInt16()) else s.readInt32()
+            val ownerIndex = if (v(s.version, 39.0)) readIndex(s, s.indexWidths.gc) else s.readInt32()
             return Il2CppGenericParameter(ownerIndex, s.readUInt32(), s.readInt16(), s.readInt16(), s.readUInt16(), s.readUInt16())
         }
 
-        fun size(ver: Double): Int = if (v(ver, 39.0)) 14 else 16
+        fun size(ver: Double, widths: IndexWidths = IndexWidths.FIXED): Int =
+            if (v(ver, 39.0)) 12 + widths.gc else 16
     }
 }
 

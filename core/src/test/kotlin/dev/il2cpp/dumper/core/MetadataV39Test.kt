@@ -3,13 +3,14 @@ package dev.il2cpp.dumper.core
 import dev.il2cpp.dumper.core.extra.MetadataDoctor
 import dev.il2cpp.dumper.core.il2cpp.Il2CppGlobalMetadataHeader
 import dev.il2cpp.dumper.core.il2cpp.Metadata
+import dev.il2cpp.dumper.core.il2cpp.indexWidthFor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-/** v39 (Unity 6) support: triple header, uint16 indexes, shared enum slot, sentinel literals. */
+/** v39 (Unity 6) support: triple header, variable-width indexes, shared enum slot, sentinel literals. */
 class MetadataV39Test {
     private fun parse() = Metadata(ByteBuffer.wrap(SyntheticMetadata.buildV39()).order(ByteOrder.LITTLE_ENDIAN))
 
@@ -52,6 +53,27 @@ class MetadataV39Test {
         val d = MetadataDoctor.diagnose(SyntheticMetadata.buildV39())
         assertEquals(MetadataDoctor.Verdict.VALID, d.verdict)
         assertTrue(d.recovery == null)
+    }
+
+    @Test
+    fun indexWidthFollowsObjectCount() {
+        assertEquals(1, indexWidthFor(0))
+        assertEquals(1, indexWidthFor(0xFF))
+        assertEquals(2, indexWidthFor(0x100))
+        assertEquals(2, indexWidthFor(0xFFFF))
+        assertEquals(4, indexWidthFor(0x10000))
+        assertEquals(4, indexWidthFor(1_000_000))
+    }
+
+    @Test
+    fun wideTypeDefTableUsesTwoByteIndexes() {
+        // >255 typeDefs forces defWidth=2 - the other branch of the width derivation.
+        val md = Metadata(ByteBuffer.wrap(SyntheticMetadata.buildV39(300)).order(ByteOrder.LITTLE_ENDIAN))
+        assertEquals(1, md.imageDefs.size)
+        assertEquals(0, md.imageDefs[0].typeStart)
+        assertEquals(300L, md.imageDefs[0].typeCount)
+        assertEquals(300, md.typeDefs.size)
+        assertEquals(75, md.sizeOfTypeDefinition())
     }
 
     @Test
