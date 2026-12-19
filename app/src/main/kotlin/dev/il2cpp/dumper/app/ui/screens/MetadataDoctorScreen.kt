@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.Dangerous
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -35,6 +36,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,6 +44,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,8 +60,10 @@ import dev.il2cpp.dumper.app.ui.MainViewModel
 import dev.il2cpp.dumper.app.ui.Screen
 import dev.il2cpp.dumper.app.ui.components.StatTile
 import dev.il2cpp.dumper.app.ui.components.Tag
+import dev.il2cpp.dumper.core.extra.MetadataCarver
 import dev.il2cpp.dumper.core.extra.MetadataDoctor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -66,6 +71,7 @@ import kotlinx.coroutines.withContext
 fun MetadataDoctorScreen(vm: MainViewModel, metaUri: String?) {
     val context = LocalContext.current
     var uri by rememberSaveable { mutableStateOf(metaUri) }
+    val scope = rememberCoroutineScope()
 
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { picked ->
         if (picked != null) {
@@ -85,7 +91,7 @@ fun MetadataDoctorScreen(vm: MainViewModel, metaUri: String?) {
                     if (input == null) return@use DoctorState.Failed("Couldn't open the file. It may have moved, or its app still needs to download it.")
                     val bytes = input.readBytes()
                     if (bytes.size > MAX_BYTES) DoctorState.Failed("${bytes.size / 1024 / 1024} MB — too big to analyze. Real metadata stays under 64 MB.")
-                    else DoctorState.Loaded(MetadataDoctor.diagnose(bytes))
+                    else DoctorState.Loaded(MetadataDoctor.diagnose(bytes), bytes)
                 }
             } catch (e: Exception) {
                 DoctorState.Failed(e.message ?: "Couldn't read that file.")
@@ -93,10 +99,102 @@ fun MetadataDoctorScreen(vm: MainViewModel, metaUri: String?) {
         }
     }
 
+    // --- extra operations: .so key recovery + memory-dump scan ---
+    var extra by remember { mutableStateOf<ExtraState>(ExtraState.Idle) }
+    var cancelRequested by remember { mutableStateOf(false) }
+    var pendingBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var pendingCarve by remember { mutableStateOf<CarveRequest?>(null) }
+    var dumpSource by remember { mutableStateOf<String?>(null) }
+    androidx.compose.runtime.LaunchedEffect(uri) {
+        extra = ExtraState.Idle
+        pendingBytes = null
+        pendingCarve = null
+        dumpSource = null
+    }
+
+    fun sizeOf(u: String): Long = runCatching {
+        context.contentResolver.openFileDescriptor(u.toUri(), "r")?.use { it.statSize } ?: -1L
+    }.getOrDefault(-1L)
+
+    val soPick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { picked ->
+        val ct = (state as? DoctorState.Loaded)?.bytes
+        if (picked != null && ct != null) {
+            runCatching { context.contentResolver.takePersistableUriPermission(picked, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            cancelRequested = false
+            extra = ExtraState.Running("Searching libil2cpp.so for a key…", null)
+            scope.launch {
+                val total = withContext(Dispatchers.IO) { sizeOf(picked.toString()) }
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        MetadataDoctor.recoverWithSoKey(
+                            ct,
+                            { context.contentResolver.openInputStream(picked) },
+                            soSize = total,
+                            progress = { b ->
+                                if (total > 0) extra = ExtraState.Running("Searching libil2cpp.so for a key…", b.toFloat() / total)
+                            },
+                            cancelled = { cancelRequested },
+                        )
+                    }
+                }
+                extra = when {
+                    cancelRequested -> ExtraState.Idle
+                    result.isSuccess -> ExtraState.SoDone(result.getOrNull())
+                    else -> ExtraState.Error(result.exceptionOrNull()?.message ?: "Key search failed.")
+                }
+            }
+        }
+    }
+
+    val dumpPick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { picked ->
+        if (picked != null) {
+            runCatching { context.contentResolver.takePersistableUriPermission(picked, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            cancelRequested = false
+            dumpSource = picked.toString()
+            extra = ExtraState.Running("Scanning memory dump for AF1BB1FA…", null)
+            scope.launch {
+                val total = withContext(Dispatchers.IO) { sizeOf(picked.toString()) }
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        MetadataCarver.scan(
+                            open = { context.contentResolver.openInputStream(picked) },
+                            totalSize = total,
+                            progress = { b ->
+                                if (total > 0) extra = ExtraState.Running("Scanning memory dump for AF1BB1FA…", b.toFloat() / total)
+                            },
+                            cancelled = { cancelRequested },
+                        )
+                    }
+                }
+                extra = when {
+                    cancelRequested -> ExtraState.Idle
+                    result.isSuccess -> ExtraState.CarveDone(result.getOrNull() ?: emptyList())
+                    else -> ExtraState.Error(result.exceptionOrNull()?.message ?: "Scan failed.")
+                }
+            }
+        }
+    }
+
     val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { dest ->
-        val rec = (state as? DoctorState.Loaded)?.diagnosis?.recovery
-        if (dest != null && rec != null) {
-            runCatching { context.contentResolver.openOutputStream(dest)?.use { it.write(rec.bytes) } }
+        val bytes = pendingBytes
+        val carve = pendingCarve
+        pendingBytes = null
+        pendingCarve = null
+        if (dest != null && (bytes != null || carve != null)) {
+            scope.launch {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        when {
+                            bytes != null -> context.contentResolver.openOutputStream(dest)?.use { it.write(bytes) }
+                            carve != null -> context.contentResolver.openInputStream(carve.sourceUri.toUri())?.use { src ->
+                                context.contentResolver.openOutputStream(dest)?.use { out ->
+                                    MetadataCarver.carveTo({ src }, carve.hit, out)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -122,6 +220,7 @@ fun MetadataDoctorScreen(vm: MainViewModel, metaUri: String?) {
                             Text("Pick global-metadata.dat")
                         }
                     }
+                    item { ScanDumpButton { dumpPick.launch(arrayOf("*/*")) } }
                 }
                 is DoctorState.Loading -> item {
                     Box(Modifier.fillMaxWidth().padding(top = 48.dp), contentAlignment = Alignment.Center) {
@@ -139,6 +238,7 @@ fun MetadataDoctorScreen(vm: MainViewModel, metaUri: String?) {
                             Icon(Icons.Rounded.FileOpen, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Pick another file")
                         }
                     }
+                    item { ScanDumpButton { dumpPick.launch(arrayOf("*/*")) } }
                 }
                 is DoctorState.Loaded -> {
                     val d = s.diagnosis
@@ -161,14 +261,67 @@ fun MetadataDoctorScreen(vm: MainViewModel, metaUri: String?) {
                     item { AdviceCard(d.advice) }
                     // Recovery was already computed during diagnosis — present it directly, no re-read/re-search.
                     d.recovery?.let { rec ->
-                        item { RecoveredCard(rec) { saveLauncher.launch("global-metadata.dat") } }
+                        item {
+                            RecoveredCard(rec) {
+                                pendingBytes = rec.bytes
+                                saveLauncher.launch("global-metadata.dat")
+                            }
+                        }
+                    }
+                    // Encrypted-ish files get the two extra routes up front.
+                    if (d.recovery == null && d.verdict != MetadataDoctor.Verdict.VALID) {
+                        if (!d.magicPresent && d.verdict != MetadataDoctor.Verdict.NOT_METADATA) {
+                            item {
+                                ExtraActionButton("Search libil2cpp.so for a key") { soPick.launch(arrayOf("*/*")) }
+                            }
+                        }
+                        item { ScanDumpButton { dumpPick.launch(arrayOf("*/*")) } }
                     }
                     item {
-                        androidx.compose.material3.OutlinedButton(onClick = { pick.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = { pick.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) {
                             Icon(Icons.Rounded.FileOpen, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Analyze another file")
                         }
                     }
                 }
+            }
+
+            // Results / progress of the extra operations, whatever the doctor state is.
+            when (val e = extra) {
+                is ExtraState.Idle -> {}
+                is ExtraState.Running -> item { RunningCard(e) { cancelRequested = true } }
+                is ExtraState.SoDone -> item {
+                    val rec = e.recovery
+                    if (rec != null) {
+                        RecoveredCard(rec) {
+                            pendingBytes = rec.bytes
+                            saveLauncher.launch("global-metadata.dat")
+                        }
+                    } else {
+                        InfoCard(
+                            "No key found in libil2cpp.so",
+                            "The key isn't stored plainly there, or this isn't a simple repeating XOR. Next options: scan a process memory dump for the decrypted copy, or dump it from a rooted device.",
+                        )
+                    }
+                }
+                is ExtraState.CarveDone -> {
+                    if (e.hits.isEmpty()) {
+                        item {
+                            InfoCard(
+                                "No metadata in that file",
+                                "No AF1BB1FA magic with a valid header turned up — the decrypted copy isn't in this dump.",
+                            )
+                        }
+                    } else {
+                        items(e.hits.size) { i ->
+                            val hit = e.hits[i]
+                            HitCard(hit) {
+                                pendingCarve = CarveRequest(hit, dumpSource ?: return@HitCard)
+                                saveLauncher.launch("global-metadata.dat")
+                            }
+                        }
+                    }
+                }
+                is ExtraState.Error -> item { FailedCard(e.message) }
             }
         }
     }
@@ -180,8 +333,18 @@ private sealed interface DoctorState {
     data object Idle : DoctorState
     data object Loading : DoctorState
     data class Failed(val message: String) : DoctorState
-    data class Loaded(val diagnosis: MetadataDoctor.Diagnosis) : DoctorState
+    data class Loaded(val diagnosis: MetadataDoctor.Diagnosis, val bytes: ByteArray) : DoctorState
 }
+
+private sealed interface ExtraState {
+    data object Idle : ExtraState
+    data class Running(val label: String, val fraction: Float?) : ExtraState
+    data class SoDone(val recovery: MetadataDoctor.Recovery?) : ExtraState
+    data class CarveDone(val hits: List<MetadataCarver.Hit>) : ExtraState
+    data class Error(val message: String) : ExtraState
+}
+
+private data class CarveRequest(val hit: MetadataCarver.Hit, val sourceUri: String)
 
 @Composable
 private fun FailedCard(message: String) {
@@ -247,7 +410,7 @@ private fun verdictLabel(v: MetadataDoctor.Verdict): String = when (v) {
     MetadataDoctor.Verdict.TRUNCATED -> "Incomplete file"
     MetadataDoctor.Verdict.HEADER_SCRAMBLED -> "Header fields obfuscated"
     MetadataDoctor.Verdict.HEADER_OBFUSCATED -> "Header obfuscated"
-    MetadataDoctor.Verdict.FULLY_ENCRYPTED -> "Encrypted — dump from memory"
+    MetadataDoctor.Verdict.FULLY_ENCRYPTED -> "Encrypted — try the routes below"
     MetadataDoctor.Verdict.NOT_METADATA -> "Not metadata"
 }
 
@@ -267,7 +430,7 @@ private fun SignalsCard(d: MetadataDoctor.Diagnosis) {
                 Spacer(Modifier.height(10.dp))
                 Text("Plaintext names visible:", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(4.dp))
-                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     d.markersFound.forEach { Tag(it, container = MaterialTheme.colorScheme.surfaceContainerHigh, content = MaterialTheme.colorScheme.onSurface) }
                 }
             }
@@ -314,6 +477,69 @@ private fun RecoveredCard(rec: MetadataDoctor.Recovery, onSave: () -> Unit) {
             Spacer(Modifier.height(12.dp))
             Button(onClick = onSave, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Rounded.Save, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Save clean global-metadata.dat")
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExtraActionButton(label: String, onClick: () -> Unit) {
+    OutlinedButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+        Icon(Icons.Rounded.Search, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(label)
+    }
+}
+
+@Composable
+private fun ScanDumpButton(onClick: () -> Unit) = ExtraActionButton("Scan a memory dump for clean metadata", onClick)
+
+@Composable
+private fun RunningCard(e: ExtraState.Running, onCancel: () -> Unit) {
+    Card(shape = MaterialTheme.shapes.large, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(10.dp))
+                Text(e.label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            }
+            if (e.fraction != null) {
+                Spacer(Modifier.height(10.dp))
+                LinearProgressIndicator(progress = { e.fraction.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+            }
+            Spacer(Modifier.height(10.dp))
+            OutlinedButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
+        }
+    }
+}
+
+@Composable
+private fun InfoCard(title: String, body: String) {
+    Card(shape = MaterialTheme.shapes.large, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {
+        Column(Modifier.padding(16.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onTertiaryContainer)
+            Spacer(Modifier.height(4.dp))
+            Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onTertiaryContainer)
+        }
+    }
+}
+
+@Composable
+private fun HitCard(hit: MetadataCarver.Hit, onSave: () -> Unit) {
+    val sizeLabel = if (hit.size >= 1024 * 1024) "%.1f MB".format(hit.size / 1024.0 / 1024.0) else "${hit.size / 1024} KB"
+    Card(shape = MaterialTheme.shapes.large, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.CheckCircle, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                Spacer(Modifier.width(10.dp))
+                Text("Clean metadata found", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "offset 0x${hit.offset.toString(16)} · v${hit.version} · $sizeLabel",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer, fontFamily = FontFamily.Monospace,
+            )
+            Spacer(Modifier.height(12.dp))
+            Button(onClick = onSave, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Rounded.Save, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Save global-metadata.dat")
             }
         }
     }

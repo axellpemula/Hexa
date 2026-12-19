@@ -2,6 +2,7 @@ package dev.il2cpp.dumper.core.extra
 
 import dev.il2cpp.dumper.core.il2cpp.Il2CppGlobalMetadataHeader
 import dev.il2cpp.dumper.core.il2cpp.Metadata
+import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.ln
@@ -13,12 +14,13 @@ import kotlin.math.min
  * single-byte / short repeating-key XOR) — verified by actually re-parsing the result, so it
  * only ever reports success when the bytes are genuinely valid metadata.
  *
- * It does NOT defeat real encryption. When the file is properly encrypted the only reliable
- * route is to dump the already-decrypted metadata from the running process's memory (e.g. with
- * Zygisk-Il2CppDumper), which this app then loads via its memory-dump mode.
+ * It does NOT defeat real encryption by itself. For properly encrypted files two extra routes
+ * exist: [recoverWithSoKey] searches the game's own libil2cpp.so for an embedded repeating-XOR
+ * key, and [MetadataCarver] extracts the already-decrypted copy from a process memory dump.
  */
 object MetadataDoctor {
     const val MAGIC = 0xFAB11BAFL
+    private const val SO_KEY_MAX_PERIOD = 256
     private val MAGIC_BYTES = byteArrayOf(0xAF.toByte(), 0x1B, 0xB1.toByte(), 0xFA.toByte())
 
     /** Known ASCII substrings that appear in plaintext metadata (image/type/method names). */
@@ -111,7 +113,7 @@ object MetadataDoctor {
     }
 
     /** Does the header's section table line up inside the file for [version]? 0..1. */
-    private fun layoutScore(buf: ByteBuffer, version: Double, fileSize: Long): Double {
+    internal fun layoutScore(buf: ByteBuffer, version: Double, fileSize: Long): Double {
         val headerSize = Il2CppGlobalMetadataHeader.size(version)
         if (headerSize + 8 > buf.limit()) return 0.0
         var ok = 0
@@ -233,11 +235,118 @@ object MetadataDoctor {
                 "File is encrypted",
                 listOf(
                     "No magic, no readable names, entropy ${"%.2f".format(entropy)}/8.0 and only ${"%.1f".format(zero * 100)}% zero bytes — this is encrypted (plaintext metadata is ~20–40% zeros).",
-                    "This can't be undone from the file alone; the key lives in libil2cpp.so.",
-                    "Reliable fix: the game decrypts metadata into RAM at launch, so dump it from the running process's memory — e.g. Zygisk-Il2CppDumper (root/Magisk). It writes a clean global-metadata.dat + libil2cpp.so that this app loads directly.",
+                    "This can't be undone from the file alone — but two things below are worth trying first: pair the game's libil2cpp.so to search it for an embedded XOR key, or scan a process memory dump in which the game already decrypted metadata into RAM.",
+                    "If neither works, the reliable fix needs a rooted device: dump the decrypted metadata from the running game's memory (e.g. Zygisk-Il2CppDumper) and load the clean file here.",
                 ),
                 recoverable = false,
             )
+        }
+    }
+
+    /**
+     * Known-plaintext recovery of whole-file repeating-XOR encryption, using key material from
+     * the game's own `libil2cpp.so`. Many protectors store the key plainly in the binary: the
+     * first8 ciphertext bytes give the key prefix (magic + a candidate version), which we locate
+     * in the .so and then sweep as the period — every candidate is cheaply gated on the header
+     * layout and finally proven by a full re-parse, so a wrong key is never reported.
+     *
+     * @param openSo opens the paired libil2cpp.so for a fresh streaming read.
+     * @param progress called with .so bytes scanned so far.
+     * @param cancelled checked between chunks and key periods.
+     */
+    fun recoverWithSoKey(
+        ct: ByteArray,
+        openSo: () -> InputStream?,
+        soSize: Long = -1L,
+        chunkSize: Int = 16 * 1024 * 1024,
+        maxMatches: Int = 4,
+        progress: (Long) -> Unit = {},
+        cancelled: () -> Boolean = { false },
+    ): Recovery? {
+        if (ct.size < 0x110 || ct.size < 8 || parses(ct)) return null
+
+        // Key prefix per candidate version: ct[0..8) xor (magic + LE32(version)).
+        // Bytes0..3 are version-independent,4..7 differ per version, so compare the head once
+        // and then sweep the16 possible version tails.
+        val ctHead = ByteBuffer.wrap(ct).order(ByteOrder.LITTLE_ENDIAN).getInt(0)
+        val ctTail = ByteBuffer.wrap(ct).order(ByteOrder.LITTLE_ENDIAN).getInt(4)
+        val head = ctHead xor MAGIC.toInt()
+        val tails = (16..31).map { v -> v to (ctTail xor v) }
+
+        // Stream the .so for any prefix occurrence (4-byte head compare, then the version tail).
+        val matches = ArrayList<Pair<Long, Int>>()
+        openSo()?.use { so ->
+            val buf = ByteArray(chunkSize)
+            var carry = ByteArray(0)
+            var prevEnd = 0L
+            while (matches.size < maxMatches && !cancelled()) {
+                val n = so.read(buf)
+                if (n <= 0) break
+                val window = if (carry.isEmpty()) buf.copyOf(n) else carry + buf.copyOf(n)
+                val windowStart = prevEnd - carry.size
+                val wbuf = ByteBuffer.wrap(window).order(ByteOrder.LITTLE_ENDIAN)
+                var i = 0
+                while (i + 8 <= window.size) {
+                    if (wbuf.getInt(i) == head) {
+                        val at = wbuf.getInt(i + 4)
+                        for ((v, tail) in tails) {
+                            if (at == tail) matches.add(windowStart + i to v)
+                        }
+                    }
+                    i++
+                }
+                // carry7 bytes: the match is8 bytes long, so a straddling prefix is seen whole next window
+                carry = if (window.size >= 7) window.copyOfRange(window.size - 7, window.size) else window
+                prevEnd = windowStart + window.size
+                progress(prevEnd)
+            }
+        }
+        if (matches.isEmpty()) return null
+
+        // For each located key, sweep plausible periods: gate cheaply on the first bytes,
+        // then fully decrypt and prove with a parse.
+        for ((soOffset, _) in matches) {
+            val keyWindow = ByteArray(SO_KEY_MAX_PERIOD)
+            openSo()?.use { so ->
+                skipFully(so, soOffset)
+                var got = 0
+                while (got < keyWindow.size) {
+                    val n = so.read(keyWindow, got, keyWindow.size - got)
+                    if (n < 0) break
+                    got += n
+                }
+            } ?: continue
+            for (period in 8..SO_KEY_MAX_PERIOD) {
+                if (cancelled()) return null
+                val gateLen = minOf(ct.size, 1024)
+                val gate = ByteArray(gateLen) { i -> (ct[i].toInt() xor keyWindow[i % period].toInt()).toByte() }
+                val gbuf = ByteBuffer.wrap(gate).order(ByteOrder.LITTLE_ENDIAN)
+                if (gbuf.getInt(0) != MAGIC.toInt()) continue
+                val gv = gbuf.getInt(4)
+                if (gv !in 16..31) continue
+                val headerSize = Il2CppGlobalMetadataHeader.size(gv.toDouble())
+                if (gateLen < headerSize + 8) continue
+                if (layoutScore(gbuf, gv.toDouble(), ct.size.toLong()) < 0.9) continue
+                val dataSize = MetadataTools.dataSize(gbuf, gv.toDouble())
+                if (dataSize < headerSize || dataSize > ct.size) continue
+                val out = ByteArray(ct.size) { i -> (ct[i].toInt() xor keyWindow[i % period].toInt()).toByte() }
+                if (parses(out)) {
+                    return Recovery(out, gv, "repeating-key XOR (${period}B key found in libil2cpp.so)")
+                }
+            }
+        }
+        return null
+    }
+
+    private fun skipFully(input: InputStream, n: Long) {
+        var left = n
+        while (left > 0) {
+            val skipped = input.skip(left)
+            if (skipped > 0) left -= skipped
+            else {
+                if (input.read() < 0) return
+                left--
+            }
         }
     }
 
@@ -307,7 +416,7 @@ object MetadataDoctor {
         ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(4)
 
     /** True only if these bytes parse as metadata AND the first few image names end in ".dll". */
-    private fun parses(bytes: ByteArray): Boolean = try {
+    internal fun parses(bytes: ByteArray): Boolean = try {
         val md = Metadata(ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN))
         md.imageDefs.isNotEmpty() && md.imageDefs.take(5).all { md.getStringFromIndex(it.nameIndex).endsWith(".dll") }
     } catch (e: Exception) {
