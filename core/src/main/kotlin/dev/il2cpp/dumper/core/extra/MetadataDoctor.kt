@@ -15,8 +15,8 @@ import kotlin.math.min
  * only ever reports success when the bytes are genuinely valid metadata.
  *
  * It does NOT defeat real encryption by itself. For properly encrypted files two extra routes
- * exist: [recoverWithSoKey] searches the game's own libil2cpp.so for an embedded repeating-XOR
- * key, and [MetadataCarver] extracts the already-decrypted copy from a process memory dump.
+ * exist: [recoverWithSoKey] searches the game's own libil2cpp.so for an embedded raw or ASCII-hex
+ * repeating-XOR key, and [MetadataCarver] extracts the already-decrypted copy from a process memory dump.
  */
 /** Metadata versions Hexa can actually parse: the classic16..31 plus v39 (Unity 6). */
 internal fun isSupportedMetadataVersion(v: Int): Boolean = v in 16..31 || v == 39
@@ -25,6 +25,9 @@ object MetadataDoctor {
     const val MAGIC = 0xFAB11BAFL
     private const val SO_KEY_MAX_PERIOD = 256
     private val MAGIC_BYTES = byteArrayOf(0xAF.toByte(), 0x1B, 0xB1.toByte(), 0xFA.toByte())
+
+    private data class SoKeyMatch(val offset: Long, val version: Int, val hexEncoded: Boolean)
+    private data class HexKeyPattern(val version: Int, val text: ByteArray)
 
     /** Known ASCII substrings that appear in plaintext metadata (image/type/method names). */
     private val MARKERS = listOf(
@@ -261,10 +264,9 @@ object MetadataDoctor {
 
     /**
      * Known-plaintext recovery of whole-file repeating-XOR encryption, using key material from
-     * the game's own `libil2cpp.so`. Many protectors store the key plainly in the binary: the
-     * first8 ciphertext bytes give the key prefix (magic + a candidate version), which we locate
-     * in the .so and then sweep as the period — every candidate is cheaply gated on the header
-     * layout and finally proven by a full re-parse, so a wrong key is never reported.
+     * the game's own `libil2cpp.so`. It locates the key prefix derived from the metadata magic
+     * and candidate version either as raw bytes or as a contiguous ASCII-hex string, then tests
+     * candidate periods. Every accepted result is proven by a full metadata re-parse.
      *
      * @param openSo opens the paired libil2cpp.so for a fresh streaming read.
      * @param progress called with .so bytes scanned so far.
@@ -292,64 +294,94 @@ object MetadataDoctor {
         val head = ctHead xor MAGIC.toInt()
         val tails = (16..40).map { v -> v to (ctTail xor v) }
 
-        // Stream the .so for any prefix occurrence (4-byte head compare, then the version tail).
-        val matches = ArrayList<Pair<Long, Int>>()
+        // Also look for the known key bytes represented as a contiguous hex string. Lowercase
+        // comparison accepts either ASCII case without duplicating the pattern table.
+        val hexPatterns = (16..40).map { version ->
+            val plain = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(MAGIC.toInt()).putInt(version).array()
+            val keyPrefix = ByteArray(8) { i -> (ct[i].toInt() xor plain[i].toInt()).toByte() }
+            HexKeyPattern(version, keyPrefix.joinToString("") { "%02x".format(it.toInt() and 0xFF) }.toByteArray(Charsets.US_ASCII))
+        }
+        val patternsByFirstByte = Array(256) { ArrayList<HexKeyPattern>() }
+        for (pattern in hexPatterns) patternsByFirstByte[pattern.text[0].toInt() and 0xFF].add(pattern)
+
+        // Scan once for raw 8-byte prefixes and ASCII-hex prefixes. Carry protects matches
+        // that straddle chunk boundaries; duplicate hits from the carry are removed by key.
+        val matches = ArrayList<SoKeyMatch>()
+        val matchSet = HashSet<SoKeyMatch>()
+        val hexMatches = ArrayList<SoKeyMatch>()
+        val hexMatchSet = HashSet<SoKeyMatch>()
         openSo()?.use { so ->
             val buf = ByteArray(chunkSize)
             var carry = ByteArray(0)
             var prevEnd = 0L
-            while (matches.size < maxMatches && !cancelled()) {
+            while ((matches.size < maxMatches || hexMatches.size < maxMatches) && !cancelled()) {
                 val n = so.read(buf)
                 if (n <= 0) break
                 val window = if (carry.isEmpty()) buf.copyOf(n) else carry + buf.copyOf(n)
                 val windowStart = prevEnd - carry.size
                 val wbuf = ByteBuffer.wrap(window).order(ByteOrder.LITTLE_ENDIAN)
                 var i = 0
-                while (i + 8 <= window.size) {
-                    if (wbuf.getInt(i) == head) {
+                while (i < window.size) {
+                    if (matches.size < maxMatches && i + 8 <= window.size && wbuf.getInt(i) == head) {
                         val at = wbuf.getInt(i + 4)
                         for ((v, tail) in tails) {
-                            if (at == tail) matches.add(windowStart + i to v)
+                            val hit = SoKeyMatch(windowStart + i, v, hexEncoded = false)
+                            if (at == tail && matchSet.add(hit)) matches.add(hit)
+                        }
+                    }
+                    if (hexMatches.size < maxMatches && i + 16 <= window.size) {
+                        val firstRaw = window[i].toInt() and 0xFF
+                        val first = if (firstRaw in 'A'.code..'F'.code) firstRaw + ('a'.code - 'A'.code) else firstRaw
+                        for (pattern in patternsByFirstByte[first]) {
+                            var same = true
+                            for (j in pattern.text.indices) {
+                                val ch = window[i + j].toInt() and 0xFF
+                                val lower = if (ch in 'A'.code..'F'.code) ch + ('a'.code - 'A'.code) else ch
+                                if (lower != (pattern.text[j].toInt() and 0xFF)) { same = false; break }
+                            }
+                            if (same) {
+                                val hit = SoKeyMatch(windowStart + i, pattern.version, hexEncoded = true)
+                                if (hexMatchSet.add(hit)) hexMatches.add(hit)
+                            }
                         }
                     }
                     i++
                 }
-                // carry7 bytes: the match is8 bytes long, so a straddling prefix is seen whole next window
-                carry = if (window.size >= 7) window.copyOfRange(window.size - 7, window.size) else window
+                // 15 bytes are enough to retain a possible 16-character hex prefix.
+                carry = if (window.size >= 15) window.copyOfRange(window.size - 15, window.size) else window
                 prevEnd = windowStart + window.size
                 progress(prevEnd)
             }
         }
         if (cancelled()) return SoKeySearch.NotFound("Search cancelled.")
-        if (matches.isEmpty()) return SoKeySearch.NotFound(
-            "The plaintext prefix (magic + version) never appears in this file, so there's no known-plaintext anchor: " +
-                "the key isn't stored plainly here (try the .so of the exact same build, or another library such as libunity.so), " +
-                "or this isn't a repeating XOR aligned to the file start."
+        val candidates = matches + hexMatches
+        if (candidates.isEmpty()) return SoKeySearch.NotFound(
+            "The known key prefix (magic + version) was not found as raw bytes or contiguous ASCII hex in this file. " +
+                "The key may be generated/obfuscated at runtime, stored in another library, or used by a cipher other than " +
+                "start-aligned repeating XOR."
         )
 
-        // For each located key, sweep plausible periods: gate cheaply on the first bytes,
-        // then fully decrypt and prove with a parse.
-        for ((soOffset, _) in matches) {
-            val keyWindow = ByteArray(SO_KEY_MAX_PERIOD)
-            openSo()?.use { so ->
-                skipFully(so, soOffset)
-                var got = 0
-                while (got < keyWindow.size) {
-                    val n = so.read(keyWindow, got, keyWindow.size - got)
-                    if (n < 0) break
-                    got += n
-                }
+        // For each located key, sweep plausible periods: gate cheaply on the header, then
+        // require a complete metadata parse. Hex strings are decoded only up to 256 key bytes.
+        for (match in candidates) {
+            if (cancelled()) return SoKeySearch.NotFound("Search cancelled.")
+            val keyWindow = if (match.hexEncoded) {
+                readHexKeyWindow(openSo, match.offset)
+            } else {
+                readRawKeyWindow(openSo, match.offset)
             } ?: continue
-            for (period in 8..SO_KEY_MAX_PERIOD) {
+            if (keyWindow.size < 8) continue
+            val lastPeriod = minOf(SO_KEY_MAX_PERIOD, keyWindow.size)
+            for (period in 8..lastPeriod) {
                 if (cancelled()) return SoKeySearch.NotFound("Search cancelled.")
                 val gateLen = minOf(ct.size, 1024)
                 val gate = ByteArray(gateLen) { i -> (ct[i].toInt() xor keyWindow[i % period].toInt()).toByte() }
                 val gbuf = ByteBuffer.wrap(gate).order(ByteOrder.LITTLE_ENDIAN)
                 if (gbuf.getInt(0) != MAGIC.toInt()) continue
                 val gv = gbuf.getInt(4)
-                if (gv < 16 || gv > 40) continue
-                // The prefix decrypted cleanly but the version isn't one this dumper handles:
-                // the key IS there — say so instead of claiming it wasn't found.
+                if (gv != match.version) continue
+                // The prefix decrypted cleanly and version matches the known-plaintext candidate.
                 if (!isSupportedMetadataVersion(gv)) return SoKeySearch.UnsupportedVersion(gv)
                 val headerSize = Il2CppGlobalMetadataHeader.size(gv.toDouble())
                 if (gateLen < headerSize + 8) continue
@@ -358,15 +390,54 @@ object MetadataDoctor {
                 if (dataSize < headerSize || dataSize > ct.size) continue
                 val out = ByteArray(ct.size) { i -> (ct[i].toInt() xor keyWindow[i % period].toInt()).toByte() }
                 if (parses(out)) {
-                    return SoKeySearch.Found(Recovery(out, gv, "repeating-key XOR (${period}B key found in libil2cpp.so)"))
+                    val source = if (match.hexEncoded) "ASCII-hex key in libil2cpp.so" else "key in libil2cpp.so"
+                    return SoKeySearch.Found(Recovery(out, gv, "repeating-key XOR (${period}B $source)"))
                 }
             }
         }
         return SoKeySearch.NotFound(
-            "The prefix was found in this file (${matches.size} spot(s)), but no repeating key up to ${SO_KEY_MAX_PERIOD}B " +
-                "reproduced a valid image — the keystream may not continue as plain bytes from there, or the encryption " +
-                "isn't a simple XOR from offset 0."
+            "Found ${candidates.size} raw/hex prefix candidate(s), but none of the repeating-key XOR periods up to " +
+                "$SO_KEY_MAX_PERIOD bytes produced metadata that passes the full parser. The key may be transformed, " +
+                "the XOR stream may start at a different phase, or another cipher may be in use."
         )
+    }
+
+    private fun readRawKeyWindow(openSo: () -> InputStream?, offset: Long): ByteArray? {
+        val result = ByteArray(SO_KEY_MAX_PERIOD)
+        openSo()?.use { so ->
+            skipFully(so, offset)
+            var got = 0
+            while (got < result.size) {
+                val n = so.read(result, got, result.size - got)
+                if (n < 0) break
+                got += n
+            }
+            return result.copyOf(got)
+        }
+        return null
+    }
+
+    private fun readHexKeyWindow(openSo: () -> InputStream?, offset: Long): ByteArray? {
+        val text = ByteArray(SO_KEY_MAX_PERIOD * 2)
+        val got = openSo()?.use { so ->
+            skipFully(so, offset)
+            var count = 0
+            while (count < text.size) {
+                val value = so.read()
+                if (value < 0) break
+                val ch = value.toChar()
+                if (ch.digitToIntOrNull(16) == null) break
+                text[count++] = value.toByte()
+            }
+            count
+        } ?: return null
+        val bytes = ByteArray(got / 2)
+        for (i in bytes.indices) {
+            val high = (text[i * 2].toInt().toChar().digitToInt(16))
+            val low = (text[i * 2 + 1].toInt().toChar().digitToInt(16))
+            bytes[i] = ((high shl 4) or low).toByte()
+        }
+        return bytes
     }
 
     private fun skipFully(input: InputStream, n: Long) {

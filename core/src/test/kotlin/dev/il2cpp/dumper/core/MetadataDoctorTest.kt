@@ -7,6 +7,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import java.io.ByteArrayInputStream
 import java.io.File
 
 /**
@@ -53,6 +54,28 @@ class MetadataDoctorTest {
         val rec = MetadataDoctor.attemptRecover(enc)
         assertNotNull("repeating-key XOR should be recovered", rec)
         assertTrue(rec!!.bytes.contentEquals(meta))
+    }
+
+    @Test
+    fun soKeySearchFindsRepeatingXorKeyStoredAsAsciiHex() {
+        val meta = SyntheticMetadata.build()
+        val key = ByteArray(16) { (0x41 + it).toByte() }
+        val encrypted = ByteArray(meta.size) { i -> (meta[i].toInt() xor key[i % key.size].toInt()).toByte() }
+        val hexKey = key.joinToString("") { "%02X".format(it.toInt() and 0xFF) }
+        // Put the key text across a scan-chunk boundary to exercise overlap handling.
+        val library = ("x".repeat(29) + hexKey + "_suffix").toByteArray(Charsets.US_ASCII)
+
+        val result = MetadataDoctor.recoverWithSoKey(
+            encrypted,
+            openSo = { ByteArrayInputStream(library) },
+            soSize = library.size.toLong(),
+            chunkSize = 32,
+        )
+
+        assertTrue("expected a validated recovery, got $result", result is MetadataDoctor.SoKeySearch.Found)
+        val recovered = (result as MetadataDoctor.SoKeySearch.Found).recovery
+        assertTrue(recovered.bytes.contentEquals(meta))
+        assertTrue(recovered.method.contains("ASCII-hex"))
     }
 
     @Test
