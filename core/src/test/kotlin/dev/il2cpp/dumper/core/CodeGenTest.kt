@@ -12,7 +12,8 @@ import org.junit.Test
 class CodeGenTest {
     @Test
     fun fridaGeneratorsEscapeMetadataBeforeWritingJavaScript() {
-        val methodName = """target"); send("owned"); //"""
+        val methodName = """target");
+send("owned"); //"""
         val method = MethodEntry(
             name = methodName,
             returnType = "void",
@@ -50,8 +51,8 @@ class CodeGenTest {
 
         val raw = CodeGen.fridaHook(index, type, method)
         val bridge = CodeGen.fridaBridgeHook(index, type, method)
-        val executableInjection = "); send(\"owned\");"
-        assertFalse(raw.contains(executableInjection))
-        assertFalse(bridge.contains(executableInjection))
+        val injectedStatement = """send("owned");"""
+        assertFalse(raw.lineSequence().any { it.trimStart().startsWith(injectedStatement) })
+        assertFalse(bridge.lineSequence().any { it.trimStart().startsWith(injectedStatement) })
     }
 }
