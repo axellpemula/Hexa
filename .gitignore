@@ -15,3 +15,6 @@ app/*.keystore
 # Kotlin Gradle compiler data
 .kotlin/
 /build/
+
+# memdump helper executable, written into jniLibs by the CMake build
+app/src/main/jniLibs/*/libmemdump.so

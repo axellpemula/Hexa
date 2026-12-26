@@ -1,0 +1,242 @@
+package dev.il2cpp.dumper.app.root
+
+import android.content.Context
+import dev.il2cpp.dumper.app.data.DumpInput
+import dev.il2cpp.dumper.app.data.InstalledAppsRepository
+import dev.il2cpp.dumper.core.extra.MetadataCarver
+import java.io.File
+import java.io.FileInputStream
+
+/** A running app's main process, labelled for display. */
+data class RunningProcess(val pid: Int, val packageName: String, val label: String)
+
+/** One `[start, end)` line of `/proc/<pid>/maps`. */
+data class MapRegion(val start: Long, val end: Long, val perms: String, val path: String) {
+    val size: Long get() = end - start
+    val isWritable: Boolean get() = perms.startsWith("rw")
+    val isAnonymous: Boolean get() = path.isEmpty() || path.startsWith("[anon")
+}
+
+/**
+ * Dumps IL2CPP binaries straight out of a running process.
+ *
+ * The target's memory is copied with the bundled native helper
+ * (`libmemdump.so`, run under su): the libil2cpp.so span becomes the binary
+ * (its base address comes from `/proc/<pid>/maps`), and the decrypted
+ * global-metadata image is carved out of the dumped memory with
+ * [MetadataCarver] — the same code path used for on-disk dumps. The result
+ * is handed to the regular dump pipeline as [DumpInput.Files].
+ *
+ * All functions block; call them off the main thread.
+ */
+class ProcessDumper(private val context: Context, private val apps: InstalledAppsRepository) {
+
+    private val helperPath: String
+        get() = File(context.applicationInfo.nativeLibraryDir, HELPER_NAME).absolutePath
+
+    /**
+     * Main processes of installed apps that are currently running, matched
+     * against PackageManager labels. Reading every `/proc/<pid>/cmdline` via
+     * root `grep` avoids `ps` name truncation (15-char comm) mismatches.
+     */
+    fun listRunningProcesses(): List<RunningProcess> {
+        val installed = apps.list(includeSystem = true).associateBy({ it.packageName }, { it.label })
+        if (installed.isEmpty()) return emptyList()
+        val result = RootShell.suExec("grep -aH . /proc/[0-9]*/cmdline 2>/dev/null")
+        val byPackage = HashMap<String, RunningProcess>()
+        for (line in result.out) {
+            // grep -H format: "/proc/<pid>/cmdline:<cmdline with NUL separators>"
+            val colon = line.indexOf(':')
+            if (colon <= 0) continue
+            val pid = line.substring(0, colon)
+                .removePrefix("/proc/").removeSuffix("/cmdline").toIntOrNull() ?: continue
+            val token = line.substring(colon + 1)
+                .split('\u0000').first().substringBefore(' ').trim()
+            // Main processes only: skip native binaries (path-like cmdline) and
+            // ":sub" processes (the game logic lives in the main process).
+            if (token.isEmpty() || token.startsWith("/") || ':' in token) continue
+            val label = installed[token] ?: continue
+            val existing = byPackage[token]
+            if (existing == null || pid < existing.pid) {
+                byPackage[token] = RunningProcess(pid, token, label)
+            }
+        }
+        return byPackage.values.sortedBy { it.label.lowercase() }
+    }
+
+    /**
+     * Copies [process]'s libil2cpp.so and its decrypted global-metadata out
+     * of memory into the work dir, ready for [DumpInput.Files].
+     * [onStage] receives (text, fraction) progress updates; fraction is -1
+     * when the current phase has no measurable progress.
+     */
+    fun dumpToFiles(process: RunningProcess, onStage: (String, Float) -> Unit): DumpInput.Files {
+        val work = File(context.cacheDir, WORK_DIR).apply {
+            deleteRecursively()
+            mkdirs()
+        }
+        ensureHelperExecutable()
+
+        onStage("Reading memory map of ${process.label}…", -1f)
+        val mapsText = RootShell.suExecChecked(
+            "cat /proc/${process.pid}/maps",
+            "${process.label} (PID ${process.pid}) is no longer running",
+        ).out.joinToString("\n")
+        val regions = parseMaps(mapsText)
+
+        val libRegions = regions.filter { it.path.endsWith(LIB_NAME) }
+        if (libRegions.isEmpty()) {
+            throw ProcessDumpException(
+                "${process.label} does not have $LIB_NAME loaded. " +
+                    "Open the game fully (past the loading screen), then try again."
+            )
+        }
+        val base = libRegions.minOf { it.start }
+        val libEnd = libRegions.maxOf { it.end }
+        onStage("Dumping $LIB_NAME (${fmtSize(libEnd - base)})…", -1f)
+        val libFile = File(work, LIB_NAME)
+        runHelper(process.pid, base, libEnd, libFile)
+
+        val metadataFile = File(work, METADATA_NAME)
+        if (!carveMetadata(process, regions, libFile, metadataFile, work, onStage)) {
+            throw ProcessDumpException(
+                "Decrypted metadata not found in ${process.label}'s memory. " +
+                    "Let the game finish loading (reach the main menu), then try again."
+            )
+        }
+        return DumpInput.Files(
+            binary = libFile,
+            metadata = metadataFile,
+            title = process.label,
+            packageName = process.packageName,
+            dumpBaseAddress = base,
+        )
+    }
+
+    /**
+     * Hunts for the decrypted metadata image, in order:
+     *  1. the file-mapped global-metadata.dat region, if any;
+     *  2. inside the dumped libil2cpp.so span (metadata often lives in its
+     *     data segment);
+     *  3. anonymous writable regions, largest first, under a byte budget.
+     * Returns true when [metadataFile] was carved.
+     */
+    private fun carveMetadata(
+        process: RunningProcess,
+        regions: List<MapRegion>,
+        libFile: File,
+        metadataFile: File,
+        work: File,
+        onStage: (String, Float) -> Unit,
+    ): Boolean {
+        val metaRegions = regions.filter { it.path.endsWith(METADATA_NAME) }
+        if (metaRegions.isNotEmpty()) {
+            val span = File(work, "meta_span.bin")
+            val dumped = runCatching {
+                onStage("Dumping $METADATA_NAME mapping…", -1f)
+                runHelper(process.pid, metaRegions.minOf { it.start }, metaRegions.maxOf { it.end }, span)
+            }.isSuccess
+            if (dumped && scanAndCarve(span, metadataFile, onStage, "Scanning metadata…")) {
+                span.delete()
+                return true
+            }
+            span.delete()
+        }
+
+        if (scanAndCarve(libFile, metadataFile, onStage, "Scanning $LIB_NAME dump…")) return true
+
+        val candidates = regions
+            .filter { it.isAnonymous && it.isWritable && it.size in MIN_REGION_BYTES..MAX_REGION_BYTES }
+            .sortedByDescending { it.size }
+        var budget = MAX_TOTAL_SCAN_BYTES
+        var tried = 0
+        for (region in candidates) {
+            if (tried >= MAX_CANDIDATE_REGIONS || budget <= 0L) break
+            tried++
+            budget -= region.size
+            onStage("Scanning anonymous memory region $tried (${fmtSize(region.size)})…", -1f)
+            val tmp = File(work, "region_${region.start.toString(16)}.bin")
+            val dumped = runCatching { runHelper(process.pid, region.start, region.end, tmp) }.isSuccess
+            if (!dumped) {
+                tmp.delete()
+                continue
+            }
+            val ok = scanAndCarve(tmp, metadataFile, onStage, "Scanning…")
+            tmp.delete()
+            if (ok) return true
+        }
+        return false
+    }
+
+    /** Scans [src] for a metadata image and carves the largest hit into [out]. */
+    private fun scanAndCarve(
+        src: File,
+        out: File,
+        onStage: (String, Float) -> Unit,
+        label: String,
+    ): Boolean {
+        if (!src.exists() || src.length() == 0L) return false
+        val total = src.length()
+        val hits = MetadataCarver.scan(
+            open = { FileInputStream(src) },
+            totalSize = total,
+            progress = { done -> onStage(label, if (total > 0) done.toFloat() / total else -1f) },
+        )
+        val hit = hits.maxByOrNull { it.size } ?: return false
+        out.outputStream().buffered().use { output ->
+            MetadataCarver.carveTo({ FileInputStream(src) }, hit, output)
+        }
+        return out.exists() && out.length() > 0
+    }
+
+    /** Runs the native helper to copy [start, end) of [pid] into [out]. */
+    private fun runHelper(pid: Int, start: Long, end: Long, out: File) {
+        val cmd = "${RootShell.shQuote(helperPath)} $pid ${start.toString(16)} ${end.toString(16)} ${RootShell.shQuote(out.absolutePath)}"
+        RootShell.suExecChecked(cmd, "Memory dump helper failed")
+        // The file was created by root inside our cache dir: make it readable
+        // by the app and relabel it to this dir's SELinux context.
+        RootShell.suExec("chmod 0644 ${RootShell.shQuote(out.absolutePath)}; restorecon ${RootShell.shQuote(out.absolutePath)}")
+    }
+
+    private fun ensureHelperExecutable() {
+        RootShell.suExec("chmod 0755 ${RootShell.shQuote(helperPath)}")
+    }
+
+    private fun parseMaps(text: String): List<MapRegion> {
+        val out = ArrayList<MapRegion>()
+        for (line in text.lineSequence()) {
+            // "<start>-<end> <perms> <offset> <dev> <inode> [<pathname>]"
+            val sp = line.indexOf(' ')
+            if (sp <= 0) continue
+            val range = line.substring(0, sp)
+            val dash = range.indexOf('-')
+            if (dash <= 0) continue
+            val start = range.substring(0, dash).toLongOrNull(16) ?: continue
+            val end = range.substring(dash + 1).toLongOrNull(16) ?: continue
+            if (end <= start) continue
+            val rest = line.substring(sp + 1).trimStart()
+            val perms = rest.substringBefore(' ')
+            val path = rest.split(Regex("\\s+"), limit = 6).getOrNull(5)?.trim().orEmpty()
+            out.add(MapRegion(start, end, perms, path))
+        }
+        return out
+    }
+
+    private fun fmtSize(bytes: Long): String = when {
+        bytes < 1024L -> "$bytes B"
+        bytes < 1024L * 1024 -> "${bytes / 1024} KB"
+        bytes < 1024L * 1024 * 1024 -> "%.1f MB".format(bytes / 1048576.0)
+        else -> "%.1f GB".format(bytes / 1073741824.0)
+    }
+
+    private companion object {
+        const val HELPER_NAME = "libmemdump.so"
+        const val LIB_NAME = "libil2cpp.so"
+        const val METADATA_NAME = "global-metadata.dat"
+        const val WORK_DIR = "process_dump_wip"
+        const val MIN_REGION_BYTES = 64L * 1024
+        const val MAX_REGION_BYTES = 384L * 1024 * 1024
+        const val MAX_TOTAL_SCAN_BYTES = 896L * 1024 * 1024
+        const val MAX_CANDIDATE_REGIONS = 48
+    }
+}
