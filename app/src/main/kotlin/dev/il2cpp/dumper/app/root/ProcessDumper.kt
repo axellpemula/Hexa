@@ -147,6 +147,14 @@ class ProcessDumper(private val context: Context, private val apps: InstalledApp
         }
     }
 
+    private fun readMaps(pid: Int, label: String): List<MapRegion> {
+        val mapsText = RootShell.suExecChecked(
+            "cat /proc/$pid/maps",
+            "$label (PID $pid) is no longer running",
+        ).out.joinToString("\n")
+        return parseMaps(mapsText)
+    }
+
     /**
      * Copies [process]'s libil2cpp.so and its decrypted global-metadata out
      * of memory into the work dir, ready for [DumpInput.Files].
@@ -161,16 +169,26 @@ class ProcessDumper(private val context: Context, private val apps: InstalledApp
         ensureHelperExecutable()
 
         onStage("Reading memory map of ${process.label}…", -1f)
-        val mapsText = RootShell.suExecChecked(
-            "cat /proc/${process.pid}/maps",
-            "${process.label} (PID ${process.pid}) is no longer running",
-        ).out.joinToString("\n")
-        val regions = parseMaps(mapsText)
-
-        val libRegions = regions.filter { it.path.endsWith(LIB_NAME) }
+        var effective = process
+        var regions = readMaps(effective.pid, effective.label)
+        var libRegions = regions.filter { it.path.contains(LIB_NAME) }
         if (libRegions.isEmpty()) {
+            // The listing PID may be stale (game restarted since the list
+            // was shown). Re-resolve it by package name once and retry
+            // before declaring the library missing.
+            val fresh = listRunningProcesses()
+                .firstOrNull { it.packageName == process.packageName }
+            if (fresh != null && fresh.pid != effective.pid) {
+                effective = fresh
+                regions = readMaps(effective.pid, effective.label)
+                libRegions = regions.filter { it.path.contains(LIB_NAME) }
+            }
+        }
+        if (libRegions.isEmpty()) {
+            val il2cppish = regions.count { it.path.contains("il2cpp", ignoreCase = true) }
             throw ProcessDumpException(
-                "${process.label} does not have $LIB_NAME loaded. " +
+                "${process.label} does not have $LIB_NAME loaded " +
+                    "(${regions.size} memory regions, $il2cppish with 'il2cpp' in the path). " +
                     "Open the game fully (past the loading screen), then try again."
             )
         }
@@ -178,10 +196,10 @@ class ProcessDumper(private val context: Context, private val apps: InstalledApp
         val libEnd = libRegions.maxOf { it.end }
         onStage("Dumping $LIB_NAME (${fmtSize(libEnd - base)})…", -1f)
         val libFile = File(work, LIB_NAME)
-        runHelper(process.pid, base, libEnd, libFile)
+        runHelper(effective.pid, base, libEnd, libFile)
 
         val metadataFile = File(work, METADATA_NAME)
-        if (!carveMetadata(process, regions, libFile, metadataFile, work, onStage)) {
+        if (!carveMetadata(effective, regions, libFile, metadataFile, work, onStage)) {
             throw ProcessDumpException(
                 "Decrypted metadata not found in ${process.label}'s memory. " +
                     "Let the game finish loading (reach the main menu), then try again."
@@ -212,7 +230,7 @@ class ProcessDumper(private val context: Context, private val apps: InstalledApp
         work: File,
         onStage: (String, Float) -> Unit,
     ): Boolean {
-        val metaRegions = regions.filter { it.path.endsWith(METADATA_NAME) }
+        val metaRegions = regions.filter { it.path.contains(METADATA_NAME) }
         if (metaRegions.isNotEmpty()) {
             val span = File(work, "meta_span.bin")
             val dumped = runCatching {
@@ -299,7 +317,8 @@ class ProcessDumper(private val context: Context, private val apps: InstalledApp
             if (end <= start) continue
             val rest = line.substring(sp + 1).trimStart()
             val perms = rest.substringBefore(' ')
-            val path = rest.split(Regex("\\s+"), limit = 6).getOrNull(5)?.trim().orEmpty()
+            val path = rest.split(Regex("\\s+"), limit = 6).getOrNull(5)?.trim()
+                ?.removeSuffix(" (deleted)").orEmpty()
             out.add(MapRegion(start, end, perms, path))
         }
         return out

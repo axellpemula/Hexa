@@ -4,7 +4,13 @@
     <TargetFramework>net10.0-android</TargetFramework>
     <SupportedOSPlatformVersion>26</SupportedOSPlatformVersion>
     <AndroidApplication>true</AndroidApplication>
-    <ApplicationId>com.hexa.decompiler.host</ApplicationId>
+    <!-- Must equal the consuming app's applicationId (com.hexa.dump):
+         the SDK bakes this id into libxamarin-app.so's ApplicationConfig
+         and the generated MonoPackageManager_Resources. The runtime is
+         initialized inside the Hexa process, and a mismatched baked id
+         makes native init abort (device-verified: LoadApplication never
+         returns; marker log stops at "init:calling LoadApplication"). -->
+    <ApplicationId>com.hexa.dump</ApplicationId>
     <ApplicationTitle>Hexa Decompiler Host</ApplicationTitle>
     <ApplicationVersion>1</ApplicationVersion>
     <AssemblyName>Hexa.Decompiler.Host</AssemblyName>
