@@ -102,7 +102,7 @@ dependencies {
     // (+ jniLibs .so files). The bridge is reflection-based, so the module
     // still compiles when the jar is absent (local builds without the
     // .NET SDK) and the feature simply reports itself unavailable.
-    if (decompilerJarFile.exists()) implementation(decompilerJarFile)
+    if (decompilerJarFile.exists()) implementation(files(decompilerJarFile))
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
