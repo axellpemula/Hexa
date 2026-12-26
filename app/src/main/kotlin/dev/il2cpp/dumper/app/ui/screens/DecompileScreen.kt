@@ -140,9 +140,19 @@ fun DecompileScreen(vm: MainViewModel) {
     LaunchedEffect(Unit) {
         // Runtime init must happen before the facade class is touched: its
         // static block registers with the .NET runtime. Failures surface as
-        // a Snackbar with the concrete reason.
-        val initError = runCatching { DecompilerBridge.init(context.applicationContext) }.exceptionOrNull()
-        engineReady = DecompilerBridge.isAvailable()
+        // a Snackbar with the concrete reason; a marker stuck at "calling
+        // LoadApplication" from a previous run means the process died
+        // inside the native runtime call (hard crash, not catchable in
+        // Java) — say so instead of silently retrying into the same crash.
+        val appCtx = context.applicationContext
+        val prevMarker = DecompilerBridge.lastInitMarker(appCtx)
+        if (prevMarker == "init:calling LoadApplication" || prevMarker == "init:start") {
+            snackbarHostState.showSnackbar(
+                "Previous attempt died during .NET runtime init at step: $prevMarker"
+            )
+        }
+        val initError = runCatching { DecompilerBridge.init(appCtx) }.exceptionOrNull()
+        engineReady = initError == null && DecompilerBridge.isAvailable()
         if (initError != null) {
             snackbarHostState.showSnackbar(initError.message ?: "Decompiler runtime failed to start")
         }

@@ -1,6 +1,7 @@
 package dev.il2cpp.dumper.app.decompile
 
 import android.content.Context
+import java.io.File
 import java.lang.reflect.InvocationTargetException
 
 /** A failure in the .NET decompiler bridge, with a user-facing message. */
@@ -16,13 +17,19 @@ class DecompileException(message: String) : Exception(message)
  * .NET Android build is not a compile-time dependency of the app module,
  * so the app still compiles when the payload is absent (local builds
  * without the .NET SDK) and simply reports the engine as unavailable.
- * All calls block (JNI into the managed runtime), so invoke off the main
- * thread — except [init], which mirrors provider startup on the main
- * thread.
+ * All calls are hardened against *every* throwable (reflection and JNI
+ * bootstrap can throw Errors such as UnsatisfiedLinkError or
+ * ExceptionInInitializerError, not just Exceptions) — a failure must
+ * surface as a message, never as an app crash. Native hard crashes
+ * (SIGSEGV inside the runtime) cannot be caught on the Java side; for
+ * those, [init] writes progress markers to `cacheDir/decompiler-init.log`
+ * before each risky step, so the next launch can tell exactly which step
+ * the process died in (see [lastInitMarker]).
  */
 object DecompilerBridge {
     private const val FACADE_CLASS = "com.hexa.decompiler.DecompilerFacade"
     private const val PACKAGE_MANAGER_CLASS = "mono.MonoPackageManager"
+    private const val MARKER_FILE = "decompiler-init.log"
 
     @Volatile
     private var facadeClass: Class<*>? = null
@@ -40,25 +47,60 @@ object DecompilerBridge {
      * loads libmonodroid, initializes Mono, and registers the assembly
      * list from MonoPackageManager_Resources. Must run before the facade
      * class is touched — its static block calls
-     * `mono.android.Runtime.register`. Idempotent.
+     * `mono.android.Runtime.register`. Idempotent; every failure becomes
+     * a [DecompileException] (never an uncaught throwable).
      */
     fun init(context: Context) {
         if (initialized) return
         synchronized(this) {
             if (initialized) return
+            val appCtx = context.applicationContext
             try {
-                val cls = Class.forName(PACKAGE_MANAGER_CLASS)
-                val load = cls.getMethod("LoadApplication", Context::class.java)
-                load.invoke(null, context.applicationContext)
-            } catch (e: InvocationTargetException) {
-                throw DecompileException(
-                    "Decompiler runtime failed to start: ${e.targetException?.message ?: e.message}"
+                writeMarker(appCtx, "init:start")
+                val cls = try {
+                    Class.forName(PACKAGE_MANAGER_CLASS)
+                } catch (t: Throwable) {
+                    throw DecompileException(
+                        "Decompiler runtime not available: ${describe(t)}"
+                    )
+                }
+                val load = cls.declaredMethods.firstOrNull {
+                    it.name == "LoadApplication" && it.parameterCount == 1
+                } ?: throw DecompileException(
+                    "LoadApplication method not found on MonoPackageManager. " +
+                        "Declared: ${cls.declaredMethods.map { it.name }.distinct().take(20).joinToString()}"
                 )
-            } catch (e: ClassNotFoundException) {
-                throw DecompileException("Decompiler runtime not available (MonoPackageManager missing).")
+                load.isAccessible = true
+                writeMarker(appCtx, "init:calling LoadApplication")
+                load.invoke(null, appCtx)
+                writeMarker(appCtx, "init:ok")
+            } catch (e: DecompileException) {
+                writeMarker(appCtx, "init:error ${e.message}")
+                throw e
+            } catch (t: Throwable) {
+                val msg = "Decompiler runtime failed to start: ${describe(t)}"
+                writeMarker(appCtx, "init:error $msg")
+                throw DecompileException(msg)
             }
             initialized = true
         }
+    }
+
+    /**
+     * Last line of the init marker log, or null. If a previous process
+     * died inside the native runtime call, the last line stays at
+     * "init:calling LoadApplication" — that is how a native crash (which
+     * Java cannot catch) is distinguished from a Java-side failure.
+     */
+    fun lastInitMarker(context: Context): String? = try {
+        val file = File(context.applicationContext.cacheDir, MARKER_FILE)
+        if (!file.canRead()) {
+            null
+        } else {
+            file.readLines().lastOrNull { it.isNotBlank() }
+        }
+    } catch (t: Throwable) {
+        null
     }
 
     /** True when the facade class from the embedded .NET library is present. */
@@ -96,10 +138,8 @@ object DecompilerBridge {
                 val ctor = clazz.getDeclaredConstructor()
                 ctor.isAccessible = true
                 ctor.newInstance()
-            } catch (e: InvocationTargetException) {
-                throw DecompileException(
-                    "Decompiler engine failed to start: ${e.targetException?.message ?: e.message}"
-                )
+            } catch (t: Throwable) {
+                throw DecompileException("Decompiler engine failed to start: ${describe(t)}")
             }
             facadeInstance = instance
             return instance
@@ -111,15 +151,38 @@ object DecompilerBridge {
             ?: throw DecompileException("Decompiler engine not available (facade class not found).")
         val method = clazz.methods.firstOrNull {
             it.name.equals(name, ignoreCase = true) && it.parameterCount == paramCount
+        } ?: clazz.declaredMethods.firstOrNull {
+            it.name.equals(name, ignoreCase = true) && it.parameterCount == paramCount
         } ?: throw DecompileException(
             "Facade method '$name' not found. Available: " +
                 clazz.methods.map { it.name }.distinct().take(24).joinToString()
         )
+        method.isAccessible = true
         return try {
             method.invoke(facade(), *args)
-        } catch (e: InvocationTargetException) {
-            val cause = e.targetException
-            throw DecompileException(cause?.message ?: e.message ?: "Decompiler failed")
+        } catch (t: Throwable) {
+            throw DecompileException(describe(t))
+        }
+    }
+
+    /** One-line "cause chain" rendering: SimpleName: message <- ... */
+    private fun describe(t: Throwable): String {
+        val parts = mutableListOf<String>()
+        var cur: Throwable? = if (t is InvocationTargetException) t.targetException ?: t else t
+        var guard = 0
+        while (cur != null && guard++ < 5) {
+            parts += "${cur.javaClass.simpleName}: ${cur.message ?: "(no message)"}"
+            cur = cur.cause
+        }
+        return parts.joinToString(" <- ")
+    }
+
+    private fun writeMarker(context: Context, line: String) {
+        try {
+            val file = File(context.cacheDir, MARKER_FILE)
+            file.appendText("$line\n")
+        } catch (t: Throwable) {
+            // Diagnostics must never break the feature itself.
         }
     }
 }
