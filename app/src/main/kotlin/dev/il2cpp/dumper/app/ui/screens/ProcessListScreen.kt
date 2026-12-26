@@ -19,6 +19,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -76,14 +77,23 @@ fun ProcessListScreen(vm: MainViewModel) {
     var loading by remember { mutableStateOf(false) }
     var processes by remember { mutableStateOf<List<RunningProcess>>(emptyList()) }
     var busyStage by remember { mutableStateOf<Pair<String, Float>?>(null) }
+    var listError by remember { mutableStateOf<String?>(null) }
 
     fun loadProcesses() {
         scope.launch {
             loading = true
-            processes = withContext(Dispatchers.IO) {
-                runCatching { dumper.listRunningProcesses() }.getOrDefault(emptyList())
+            listError = null
+            try {
+                processes = withContext(Dispatchers.IO) { dumper.listRunningProcesses() }
+            } catch (e: Exception) {
+                // Surface the failure instead of spinning forever or showing a
+                // misleading empty list: root commands are timeout-bounded, so
+                // reaching here always carries a concrete reason.
+                listError = e.message ?: "Could not list running apps"
+                snackbarHostState.showSnackbar(listError ?: "Could not list running apps")
+            } finally {
+                loading = false
             }
-            loading = false
         }
     }
 
@@ -193,6 +203,28 @@ fun ProcessListScreen(vm: MainViewModel) {
                 }
                 loading -> {
                     CenteredStatus("Listing running apps…")
+                }
+                listError != null -> {
+                    Column(
+                        Modifier.align(Alignment.Center).padding(horizontal = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Icon(
+                            Icons.Rounded.Warning, null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(44.dp),
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Text("Couldn't list running apps", style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            listError ?: "",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        Button(onClick = { loadProcesses() }) { Text("Retry") }
+                    }
                 }
                 processes.isEmpty() -> {
                     Column(

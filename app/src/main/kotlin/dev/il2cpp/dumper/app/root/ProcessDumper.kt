@@ -36,29 +36,55 @@ class ProcessDumper(private val context: Context, private val apps: InstalledApp
 
     /**
      * Main processes of installed apps that are currently running, matched
-     * against PackageManager labels. Reading every `/proc/<pid>/cmdline` via
-     * root `grep` avoids `ps` name truncation (15-char comm) mismatches.
+     * against PackageManager labels. PIDs come from a shell glob, then each
+     * `/proc/<pid>/cmdline` is read in small batches (`head -c 512` — the
+     * package name sits at the front) to avoid `ps` name truncation
+     * (15-char comm) mismatches. Every batch runs under a hard timeout: if
+     * one batch wedges (a process whose cmdline read blocks in the kernel),
+     * the shell is rebuilt and only that batch is skipped instead of the
+     * whole listing hanging forever.
      */
     fun listRunningProcesses(): List<RunningProcess> {
         val installed = apps.list(includeSystem = true).associateBy({ it.packageName }, { it.label })
         if (installed.isEmpty()) return emptyList()
-        val result = RootShell.suExec("grep -aH . /proc/[0-9]*/cmdline 2>/dev/null")
+
+        val pidResult = RootShell.suExec("echo /proc/[0-9]*", timeoutMs = 10_000L)
+        if (pidResult.code != 0) {
+            throw ProcessDumpException("Could not list /proc (exit ${pidResult.code})")
+        }
+        val pids = pidResult.out.joinToString(" ")
+            .split(Regex("\\s+"))
+            .mapNotNull { it.removePrefix("/proc/").toIntOrNull() }
+        if (pids.isEmpty()) return emptyList()
+
         val byPackage = HashMap<String, RunningProcess>()
-        for (line in result.out) {
-            // grep -H format: "/proc/<pid>/cmdline:<cmdline with NUL separators>"
-            val colon = line.indexOf(':')
-            if (colon <= 0) continue
-            val pid = line.substring(0, colon)
-                .removePrefix("/proc/").removeSuffix("/cmdline").toIntOrNull() ?: continue
-            val token = line.substring(colon + 1)
-                .split('\u0000').first().substringBefore(' ').trim()
-            // Main processes only: skip native binaries (path-like cmdline) and
-            // ":sub" processes (the game logic lives in the main process).
-            if (token.isEmpty() || token.startsWith("/") || ':' in token) continue
-            val label = installed[token] ?: continue
-            val existing = byPackage[token]
-            if (existing == null || pid < existing.pid) {
-                byPackage[token] = RunningProcess(pid, token, label)
+        for (chunk in pids.chunked(BATCH_SIZE)) {
+            val ids = chunk.joinToString(" ")
+            val cmd = "for p in $ids; do printf '%s=' \$p; head -c 512 /proc/\$p/cmdline 2>/dev/null; printf '\\n'; done"
+            val res = try {
+                RootShell.suExec(cmd, timeoutMs = BATCH_TIMEOUT_MS)
+            } catch (e: SuTimeoutException) {
+                if (RootShell.ensureRoot() != RootStatus.GRANTED) throw e
+                continue
+            }
+            if (res.code != 0) {
+                throw ProcessDumpException("Reading the process list failed (exit ${res.code})")
+            }
+            for (line in res.out) {
+                // "<pid>=<cmdline with NUL separators>"
+                val eq = line.indexOf('=')
+                if (eq <= 0) continue
+                val pid = line.substring(0, eq).toIntOrNull() ?: continue
+                val token = line.substring(eq + 1)
+                    .split('\u0000').first().substringBefore(' ').trim()
+                // Main processes only: skip native binaries (path-like cmdline) and
+                // ":sub" processes (the game logic lives in the main process).
+                if (token.isEmpty() || token.startsWith("/") || ':' in token) continue
+                val label = installed[token] ?: continue
+                val existing = byPackage[token]
+                if (existing == null || pid < existing.pid) {
+                    byPackage[token] = RunningProcess(pid, token, label)
+                }
             }
         }
         return byPackage.values.sortedBy { it.label.lowercase() }
@@ -192,7 +218,7 @@ class ProcessDumper(private val context: Context, private val apps: InstalledApp
     /** Runs the native helper to copy [start, end) of [pid] into [out]. */
     private fun runHelper(pid: Int, start: Long, end: Long, out: File) {
         val cmd = "${RootShell.shQuote(helperPath)} $pid ${start.toString(16)} ${end.toString(16)} ${RootShell.shQuote(out.absolutePath)}"
-        RootShell.suExecChecked(cmd, "Memory dump helper failed")
+        RootShell.suExecChecked(cmd, "Memory dump helper failed", timeoutMs = HELPER_TIMEOUT_MS)
         // The file was created by root inside our cache dir: make it readable
         // by the app and relabel it to this dir's SELinux context.
         RootShell.suExec("chmod 0644 ${RootShell.shQuote(out.absolutePath)}; restorecon ${RootShell.shQuote(out.absolutePath)}")
@@ -238,5 +264,8 @@ class ProcessDumper(private val context: Context, private val apps: InstalledApp
         const val MAX_REGION_BYTES = 384L * 1024 * 1024
         const val MAX_TOTAL_SCAN_BYTES = 896L * 1024 * 1024
         const val MAX_CANDIDATE_REGIONS = 48
+        const val BATCH_SIZE = 16
+        const val BATCH_TIMEOUT_MS = 15_000L
+        const val HELPER_TIMEOUT_MS = 120_000L
     }
 }
