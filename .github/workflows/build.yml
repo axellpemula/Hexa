@@ -66,10 +66,21 @@ jobs:
           fi
           echo "::warning::bin tree: $(find decompiler/bin -type f 2>/dev/null | head -30 | tr '\n' ' ')"
           AAR=$(find decompiler/bin -name '*.aar' 2>/dev/null | head -n 1)
-          if [ -z "$AAR" ]; then AAR=$(find decompiler -name '*.aar' 2>/dev/null | head -n 1); fi
+          if [ -z "$AAR" ]; then
+            echo "::warning::no aar from build, trying dotnet pack"
+            dotnet pack decompiler/Hexa.Decompiler.csproj -c Release -o /tmp/packout
+            echo "::warning::packout: $(find /tmp/packout -type f 2>/dev/null | tr '\n' ' ')"
+            NUPKG=$(find /tmp/packout -name '*.nupkg' 2>/dev/null | head -n 1)
+            echo "::warning::nupkg=[$NUPKG]"
+            if [ -n "$NUPKG" ]; then
+              echo "::warning::nupkg contents: $(unzip -l "$NUPKG" | tr '\n' ';' | cut -c1-600)"
+              mkdir -p /tmp/nupkgx && unzip -o -q "$NUPKG" -d /tmp/nupkgx
+              AAR=$(find /tmp/nupkgx -name '*.aar' 2>/dev/null | head -n 1)
+            fi
+          fi
           echo "::warning::AAR=[$AAR]"
           if [ -z "$AAR" ]; then
-            echo "::error::No .aar produced by dotnet build (see bin tree annotation)"
+            echo "::error::No .aar produced by build or pack (see annotations above)"
             exit 1
           fi
           mkdir -p app/libs
