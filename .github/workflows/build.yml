@@ -86,12 +86,12 @@ jobs:
           mkdir -p app/libs
           cp "$AAR" app/libs/decompiler.aar
           ls -la app/libs/
-          unzip -l app/libs/decompiler.aar | head -80
+          echo "::warning::aar files: $(unzip -l app/libs/decompiler.aar | awk 'NR>3 {print $4}' | tr '\n' ' ' | cut -c1-900)"
           mkdir -p /tmp/aarx && unzip -o -q app/libs/decompiler.aar -d /tmp/aarx
-          echo "=== extracted aar tree ==="
-          find /tmp/aarx -maxdepth 3 | head -60
-          echo "=== classes.jar ==="
-          jar tf /tmp/aarx/classes.jar 2>&1 | head -100 || echo "::warning::jar tf failed or classes.jar missing at AAR root"
+          JAR=$(find /tmp/aarx -name '*.jar' | head -n 1)
+          echo "::warning::jar=[$JAR] entries: $(jar tf "$JAR" 2>/dev/null | head -40 | tr '\n' ' ' | cut -c1-900)"
+          JAR2=$(find /tmp/aarx -name '*.jar' | sed -n 2p)
+          if [ -n "$JAR2" ]; then echo "::warning::jar2=[$JAR2] entries: $(jar tf "$JAR2" 2>/dev/null | head -40 | tr '\n' ' ' | cut -c1-900)"; fi
 
       # Debug stays one signed APK; release is signed with the committed
       # keystore (signing/hexa-release.p12) for update continuity.
