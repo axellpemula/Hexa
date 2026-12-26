@@ -7,6 +7,7 @@ using Android.Runtime;
 using ICSharpCode.Decompiler;
 using ICSharpCode.Decompiler.CSharp;
 using ICSharpCode.Decompiler.Metadata;
+using ICSharpCode.Decompiler.TypeSystem;
 
 namespace Hexa.Decompiler;
 
@@ -74,14 +75,14 @@ public sealed class DecompilerFacade : Java.Lang.Object
         }
 
         var decompiler = new CSharpDecompiler(peFile, resolver, settings);
-        return decompiler.DecompileTypeAsString(fullTypeName);
+        return decompiler.DecompileTypeAsString(new FullTypeName(fullTypeName));
     }
 
     private static string FullName(MetadataReader reader, TypeDefinition typeDef)
     {
         var parts = new List<string> { reader.GetString(typeDef.Name) };
         var declaring = typeDef.GetDeclaringType();
-        while (declaring.Kind != HandleKind.Nil)
+        while (!declaring.IsNil)
         {
             var dt = reader.GetTypeDefinition(declaring);
             parts.Insert(0, reader.GetString(dt.Name));
