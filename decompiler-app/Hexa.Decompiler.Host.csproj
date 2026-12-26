@@ -10,7 +10,7 @@
     <AssemblyName>Hexa.Decompiler.Host</AssemblyName>
     <RootNamespace>Hexa.Decompiler.Host</RootNamespace>
     <!-- Spike scope: arm64-v8a only (see decompiler project). -->
-    <AndroidSupportedAbis>arm64-v8a</AndroidSupportedAbis>
+    <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
   </PropertyGroup>

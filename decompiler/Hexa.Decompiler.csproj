@@ -5,8 +5,9 @@
     <SupportedOSPlatformVersion>26</SupportedOSPlatformVersion>
     <!-- Spike scope: the .NET runtime is only built for arm64-v8a to keep
          APK size and CI time in check. Other ABIs get a graceful
-         "engine not available" in the UI instead of a broken feature. -->
-    <AndroidSupportedAbis>arm64-v8a</AndroidSupportedAbis>
+         "engine not available" in the UI instead of a broken feature.
+         (AndroidSupportedAbis is obsolete in net10; use RuntimeIdentifiers.) -->
+    <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
     <AndroidPackageFormat>Aar</AndroidPackageFormat>
     <AssemblyName>Hexa.Decompiler</AssemblyName>
     <RootNamespace>Hexa.Decompiler</RootNamespace>

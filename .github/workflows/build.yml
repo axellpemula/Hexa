@@ -111,6 +111,15 @@ jobs:
           echo "::warning::java sources: $(find decompiler-app/obj -name '*.java' 2>/dev/null | head -40 | tr '\n' ' ' | cut -c1-1200)"
           echo "::warning::jars: $(find decompiler-app -name '*.jar' 2>/dev/null | head -20 | tr '\n' ' ' | cut -c1-1200)"
           echo "::warning::arm64 so: $(find decompiler-app/bin decompiler-app/obj -path '*arm64-v8a*' -name '*.so' 2>/dev/null | head -30 | tr '\n' ' ' | cut -c1-1200)"
+          echo "runtime source dumps moved to dedicated inspection steps below"
+
+      # Stage 0b (continued): dump the generated runtime Java sources that
+      # define the startup sequence a hand-assembled host AAR must replicate
+      # from Kotlin. Separate steps: annotations are capped per step.
+      - name: Dump runtime provider source (inspection)
+        run: |
+          set -o pipefail
+          APK=$(find decompiler-app/bin -name '*.apk' | head -n 1)
           echo "::warning::apk files tail: $(unzip -l "$APK" | awk 'NR>3 {print $4}' | tr '\n' ' ' | tail -c 1400)"
           PD="${DOTNET_ROOT:-$(dirname "$(readlink -f "$(which dotnet)")")}"
           echo "::warning::packs=$PD jars: $(find "$PD/packs" -name '*.jar' 2>/dev/null | head -15 | tr '\n' ' ' | cut -c1-1100)"
@@ -119,6 +128,12 @@ jobs:
           dumpf "Provider 1-45" "$(sed -n '1,45p' "$SRC/mono/MonoRuntimeProvider.java")"
           dumpf "Provider 46-90" "$(sed -n '46,90p' "$SRC/mono/MonoRuntimeProvider.java")"
           dumpf "Provider 91-180" "$(sed -n '91,180p' "$SRC/mono/MonoRuntimeProvider.java")"
+
+      - name: Dump registration + facade JCW (inspection)
+        run: |
+          set -o pipefail
+          SRC=decompiler-app/obj/Release/net10.0-android/android/src
+          dumpf() { echo "::warning::$1 :: $(printf '%s' "$2" | sed 's/%/%25/g' | tr '\n' ';' | cut -c1-1400)"; }
           dumpf "AppReg 1-60" "$(sed -n '1,60p' "$SRC/net/dot/android/ApplicationRegistration.java")"
           dumpf "FacadeJCW" "$(cat "$SRC/com/hexa/decompiler/DecompilerFacade.java")"
           dumpf "TypeManager 1-50" "$(sed -n '1,50p' "$SRC/mono/TypeManager.java")"
