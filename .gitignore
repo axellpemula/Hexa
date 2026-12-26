@@ -15,3 +15,16 @@ app/*.keystore
 # Kotlin Gradle compiler data
 .kotlin/
 /build/
+
+# memdump helper executable, written into jniLibs by the CMake build
+app/src/main/jniLibs/*/libmemdump.so
+
+# .NET decompiler library outputs (payload parts are built in CI)
+decompiler/bin/
+decompiler/obj/
+decompiler-app/bin/
+decompiler-app/obj/
+app/libs/*.aar
+app/libs/decompiler.jar
+# .NET host runtime payload copied into jniLibs by CI (Stage 0b)
+app/src/main/jniLibs/arm64-v8a/*.so

@@ -35,6 +35,12 @@ sealed class Screen {
 
     /** Metadata Doctor. [metaUri] string is a content:// URI to a .dat, or null to pick one. */
     data class Doctor(val metaUri: String? = null) : Screen()
+
+    /** Root process dump: pick a running app and dump its memory. */
+    data object ProcessList : Screen()
+
+    /** .NET assembly browser: decompile a .dll to C# via the embedded ILSpy engine. */
+    data object Decompiler : Screen()
 }
 
 data class AppsUiState(
@@ -157,6 +163,16 @@ class MainViewModel : ViewModel() {
 
     fun startInputDump(input: DumpInput) {
         DumpService.start(app, input, settings.value.toDumpConfig())
+        navigate(Screen.Running)
+    }
+
+    /**
+     * Starts a dump of files copied out of a running process. Memory images
+     * always need dump handling (their base address comes from the process
+     * memory map), so forceDump is pinned on regardless of the setting.
+     */
+    fun startProcessDump(input: DumpInput) {
+        DumpService.start(app, input, settings.value.toDumpConfig().copy(forceDump = true))
         navigate(Screen.Running)
     }
 
