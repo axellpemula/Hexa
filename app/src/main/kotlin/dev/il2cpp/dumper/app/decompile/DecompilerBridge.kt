@@ -40,6 +40,11 @@ object DecompilerBridge {
     @Volatile
     private var initialized = false
 
+    @Volatile
+    private var appContext: Context? = null
+
+    private val crashHandlerInstalled = AtomicBoolean(false)
+
     /**
      * Initializes the embedded .NET runtime. This replicates what the
      * generated MonoRuntimeProvider does in a .NET Android app
@@ -55,6 +60,8 @@ object DecompilerBridge {
         synchronized(this) {
             if (initialized) return
             val appCtx = context.applicationContext
+            appContext = appCtx
+            installCrashBreadcrumbs(appCtx)
             try {
                 writeMarker(appCtx, "init:start")
                 val cls = try {
@@ -64,6 +71,7 @@ object DecompilerBridge {
                         "Decompiler runtime not available: ${describe(t)}"
                     )
                 }
+                writeMarker(appCtx, "init:class-loaded")
                 val load = cls.declaredMethods.firstOrNull {
                     it.name == "LoadApplication" && it.parameterCount == 1
                 } ?: throw DecompileException(
@@ -134,19 +142,23 @@ object DecompilerBridge {
             facadeInstance?.let { return it }
             val clazz = facadeClassOrNull()
                 ?: throw DecompileException("Decompiler engine not available (facade class not found).")
+            marker("facade:constructing")
             val instance = try {
                 val ctor = clazz.getDeclaredConstructor()
                 ctor.isAccessible = true
                 ctor.newInstance()
             } catch (t: Throwable) {
+                marker("facade:construct-error ${describe(t)}")
                 throw DecompileException("Decompiler engine failed to start: ${describe(t)}")
             }
+            marker("facade:constructed")
             facadeInstance = instance
             return instance
         }
     }
 
     private fun call(name: String, paramCount: Int, vararg args: Any?): Any? {
+        marker("call:$name:start")
         val clazz = facadeClassOrNull()
             ?: throw DecompileException("Decompiler engine not available (facade class not found).")
         val method = clazz.methods.firstOrNull {
@@ -159,8 +171,11 @@ object DecompilerBridge {
         )
         method.isAccessible = true
         return try {
-            method.invoke(facade(), *args)
+            val result = method.invoke(facade(), *args)
+            marker("call:$name:ok")
+            result
         } catch (t: Throwable) {
+            marker("call:$name:error ${describe(t)}")
             throw DecompileException(describe(t))
         }
     }

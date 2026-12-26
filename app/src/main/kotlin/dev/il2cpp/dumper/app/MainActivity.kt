@@ -22,6 +22,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
+        DecompilerBridge.installCrashBreadcrumbs(applicationContext)
 
         val openDump = intent?.getStringExtra("openDump")
 

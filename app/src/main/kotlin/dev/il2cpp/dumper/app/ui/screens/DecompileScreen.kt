@@ -75,20 +75,30 @@ fun DecompileScreen(vm: MainViewModel) {
     var busy by remember { mutableStateOf<String?>(null) }
     var code by remember { mutableStateOf<Pair<String, String>?>(null) }
 
+    suspend fun refreshDiag() {
+        diagTail = withContext(Dispatchers.IO) {
+            DecompilerBridge.markerTail(context.applicationContext, 6)
+        }
+    }
+
     fun loadTypes() {
         val file = dllFile ?: return
         scope.launch {
             busy = "Reading types…"
+            DecompilerBridge.logStep(context.applicationContext, "screen:loadTypes tap")
             try {
                 val result = withContext(Dispatchers.IO) { DecompilerBridge.listTypes(file.absolutePath) }
                 types = result
+                DecompilerBridge.logStep(context.applicationContext, "screen:loadTypes done count=${result.size}")
                 if (result.isEmpty()) {
                     snackbarHostState.showSnackbar("No types found in ${file.name} — is it a .NET assembly?")
                 }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                DecompilerBridge.logStep(context.applicationContext, "screen:loadTypes error ${e.message}")
                 snackbarHostState.showSnackbar(e.message ?: "Could not read types")
             } finally {
                 busy = null
+                refreshDiag()
             }
         }
     }
@@ -111,6 +121,10 @@ fun DecompileScreen(vm: MainViewModel) {
     }
 
     val pickDll = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        DecompilerBridge.logStep(
+            context.applicationContext,
+            "screen:pick result=${if (uri == null) "cancelled" else "chosen"}",
+        )
         if (uri != null) {
             scope.launch {
                 busy = "Copying DLL…"
@@ -128,10 +142,16 @@ fun DecompileScreen(vm: MainViewModel) {
                     dllFile = copied
                     types = emptyList()
                     code = null
-                } catch (e: Exception) {
+                    DecompilerBridge.logStep(
+                        context.applicationContext,
+                        "screen:copy done ${copied.name} bytes=${copied.length()}",
+                    )
+                } catch (e: Throwable) {
+                    DecompilerBridge.logStep(context.applicationContext, "screen:copy error ${e.message}")
                     snackbarHostState.showSnackbar(e.message ?: "Could not open DLL")
                 } finally {
                     busy = null
+                    refreshDiag()
                 }
             }
         }
@@ -290,6 +310,18 @@ fun DecompileScreen(vm: MainViewModel) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+            }
+
+            if (diagTail.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Diagnostics (cache/decompiler-init.log):\n" + diagTail.joinToString("\n"),
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    lineHeight = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 16.dp),
+                )
             }
         }
     }
