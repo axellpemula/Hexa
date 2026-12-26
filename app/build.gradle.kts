@@ -3,6 +3,11 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// .NET decompiler payload jar, assembled in CI from the throwaway host
+// app's generated Java stubs (Stage 0b). Absent in local builds without
+// the .NET SDK — the dependency below is conditional on its existence.
+val decompilerJarFile = file("libs/decompiler.jar")
+
 android {
     namespace = "com.hexa.dump"
     compileSdk = 37
@@ -92,11 +97,12 @@ dependencies {
     implementation(libs.androidx.documentfile)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.topjohnwu.libsu.core)
-    // .NET decompiler library (Stage 0 spike): built in CI from decompiler/
-    // into app/libs/decompiler.aar. The bridge is reflection-based, so the
-    // module still compiles when the AAR is absent (local builds without
-    // the .NET SDK) and the feature simply reports itself unavailable.
-    implementation(files("libs/decompiler.aar"))
+    // .NET decompiler payload (Stage 0b hand-assembled host parts): built
+    // in CI from the throwaway .NET host app into app/libs/decompiler.jar
+    // (+ jniLibs .so files). The bridge is reflection-based, so the module
+    // still compiles when the jar is absent (local builds without the
+    // .NET SDK) and the feature simply reports itself unavailable.
+    if (decompilerJarFile.exists()) implementation(decompilerJarFile)
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

@@ -50,54 +50,15 @@ jobs:
           key: nuget-${{ runner.os }}-${{ hashFiles('decompiler/Hexa.Decompiler.csproj') }}
           restore-keys: nuget-${{ runner.os }}-
 
-      # The .NET decompiler library is consumed by the app as a local AAR.
-      # It is built here (not committed) because it needs the .NET SDK +
-      # Android workload; the Kotlin bridge is reflection-based, so local
-      # Gradle builds without the AAR still compile. The unzip/jar listing
-      # below is the Stage 0 evidence of what the .NET build actually
-      # produced (native libs + generated Java stubs).
-      - name: Build .NET decompiler library (AAR)
-        run: |
-          set -o pipefail
-          dotnet workload install android
-          if ! dotnet build decompiler/Hexa.Decompiler.csproj -c Release; then
-            echo "::error::dotnet build failed"
-            exit 1
-          fi
-          echo "::warning::bin tree: $(find decompiler/bin -type f 2>/dev/null | head -30 | tr '\n' ' ')"
-          AAR=$(find decompiler/bin -name '*.aar' 2>/dev/null | head -n 1)
-          if [ -z "$AAR" ]; then
-            echo "::warning::no aar from build, trying dotnet pack"
-            dotnet pack decompiler/Hexa.Decompiler.csproj -c Release -o /tmp/packout
-            echo "::warning::packout: $(find /tmp/packout -type f 2>/dev/null | tr '\n' ' ')"
-            NUPKG=$(find /tmp/packout -name '*.nupkg' 2>/dev/null | head -n 1)
-            echo "::warning::nupkg=[$NUPKG]"
-            if [ -n "$NUPKG" ]; then
-              echo "::warning::nupkg contents: $(unzip -l "$NUPKG" | tr '\n' ';' | cut -c1-600)"
-              mkdir -p /tmp/nupkgx && unzip -o -q "$NUPKG" -d /tmp/nupkgx
-              AAR=$(find /tmp/nupkgx -name '*.aar' 2>/dev/null | head -n 1)
-            fi
-          fi
-          echo "::warning::AAR=[$AAR]"
-          if [ -z "$AAR" ]; then
-            echo "::error::No .aar produced by build or pack (see annotations above)"
-            exit 1
-          fi
-          mkdir -p app/libs
-          cp "$AAR" app/libs/decompiler.aar
-          ls -la app/libs/
-          echo "::warning::aar files: $(unzip -l app/libs/decompiler.aar | awk 'NR>3 {print $4}' | tr '\n' ' ' | cut -c1-900)"
-          mkdir -p /tmp/aarx && unzip -o -q app/libs/decompiler.aar -d /tmp/aarx
-          JAR=$(find /tmp/aarx -name '*.jar' | head -n 1)
-          echo "::warning::jar=[$JAR] entries: $(jar tf "$JAR" 2>/dev/null | head -40 | tr '\n' ' ' | cut -c1-900)"
-          JAR2=$(find /tmp/aarx -name '*.jar' | sed -n 2p)
-          if [ -n "$JAR2" ]; then echo "::warning::jar2=[$JAR2] entries: $(jar tf "$JAR2" 2>/dev/null | head -40 | tr '\n' ' ' | cut -c1-900)"; fi
-
-      # Stage 0b: build a throwaway .NET Android *app* so the SDK runs its
-      # runtime-bearing pipeline (assembly store, runtime .so, JCWs). The
-      # outputs are inspected here (annotations) as ground truth for
-      # hand-assembling a host AAR consumable by the Kotlin/Gradle app.
-      - name: Build .NET host app (runtime outputs inspection)
+      # Stage 0b payload assembly: a .NET class library cannot produce a
+      # runtime-bearing AAR (upstream dotnet/android#13787), so build the
+      # throwaway host *app* instead and hand-assemble its runtime outputs
+      # into payload parts the Gradle app consumes:
+      #   - generated Java stubs (+ runtime jars) -> app/libs/decompiler.jar
+      #   - arm64-v8a .so files from the host APK -> app/src/main/jniLibs/
+      # The Kotlin bridge is reflection-based, so local builds without
+      # these files still compile.
+      - name: Build .NET host app + assemble decompiler payload
         run: |
           set -o pipefail
           dotnet workload install android
@@ -108,39 +69,54 @@ jobs:
           fi
           tail -3 /tmp/hostbuild.log
           APK=$(find decompiler-app/bin -name '*.apk' | head -n 1)
-          echo "::warning::APK=[$APK] size=$(stat -c%s "$APK" 2>/dev/null)"
-          echo "::warning::apk files: $(unzip -l "$APK" | awk 'NR>3 {print $4}' | tr '\n' ' ' | cut -c1-1500)"
-          echo "::warning::java sources: $(find decompiler-app/obj -name '*.java' 2>/dev/null | head -40 | tr '\n' ' ' | cut -c1-1200)"
-          echo "::warning::jars: $(find decompiler-app -name '*.jar' 2>/dev/null | head -20 | tr '\n' ' ' | cut -c1-1200)"
-          echo "::warning::arm64 so: $(find decompiler-app/bin decompiler-app/obj -path '*arm64-v8a*' -name '*.so' 2>/dev/null | head -30 | tr '\n' ' ' | cut -c1-1200)"
-          echo "runtime source dumps moved to dedicated inspection steps below"
-
-      # Stage 0b (continued): dump the generated runtime Java sources that
-      # define the startup sequence a hand-assembled host AAR must replicate
-      # from Kotlin. Separate steps: annotations are capped per step.
-      - name: Dump runtime provider source (inspection)
-        run: |
-          set -o pipefail
-          APK=$(find decompiler-app/bin -name '*.apk' | head -n 1)
-          echo "::warning::apk files tail: $(unzip -l "$APK" | awk 'NR>3 {print $4}' | tr '\n' ' ' | tail -c 1400)"
+          SRC=$(find decompiler-app/obj -type d -path '*android/src' | head -n 1)
+          echo "::warning::APK=[$APK] size=$(stat -c%s "$APK") SRC=[$SRC]"
           PD="${DOTNET_ROOT:-$(dirname "$(readlink -f "$(which dotnet)")")}"
-          echo "::warning::packs=$PD jars: $(find "$PD/packs" -name '*.jar' 2>/dev/null | head -15 | tr '\n' ' ' | cut -c1-1100)"
-          SRC=decompiler-app/obj/Release/net10.0-android/android/src
-          dumpf() { echo "::warning::$1 :: $(printf '%s' "$2" | sed 's/%/%25/g' | tr '\n' ';' | cut -c1-1400)"; }
-          dumpf "Provider 1-45" "$(sed -n '1,45p' "$SRC/mono/MonoRuntimeProvider.java")"
-          dumpf "Provider 46-90" "$(sed -n '46,90p' "$SRC/mono/MonoRuntimeProvider.java")"
-          dumpf "Provider 91-180" "$(sed -n '91,180p' "$SRC/mono/MonoRuntimeProvider.java")"
+          RT=$(find "$PD/packs" -name 'java_runtime_net6.jar' | head -n 1)
+          JI=$(find "$PD/packs" -name 'java-interop.jar' | head -n 1)
+          AJ=$(find "$ANDROID_SDK_ROOT/platforms" -name android.jar | sort -V | tail -n 1)
+          echo "::warning::RT=[$RT] JI=[$JI] AJ=[$AJ]"
+          CP="$RT:$JI:$AJ"
+          mkdir -p app/libs app/src/main/jniLibs/arm64-v8a /tmp/dclasses
+          compile_payload() {
+            javac -nowarn -source 17 -target 17 -cp "$CP" -d /tmp/dclasses $(find "$SRC" -name '*.java') 2> /tmp/javac.log
+          }
+          if ! compile_payload; then
+            for j in $(find "$PD/packs" -path '*tools*' -name '*.jar'); do CP="$CP:$j"; done
+            compile_payload || true
+          fi
+          if [ ! -f /tmp/dclasses/com/hexa/decompiler/DecompilerFacade.class ]; then
+            echo "::error::javac output: $(cat /tmp/javac.log | sed 's/%/%25/g' | tr '\n' ';' | cut -c1-1800)"
+            exit 1
+          fi
+          jar cf app/libs/decompiler.jar -C /tmp/dclasses .
+          unzip -o -q "$APK" 'lib/arm64-v8a/*' -d /tmp/hostapk
+          cp /tmp/hostapk/lib/arm64-v8a/*.so app/src/main/jniLibs/arm64-v8a/
+          echo "::warning::decompiler.jar entries: $(jar tf app/libs/decompiler.jar | head -60 | tr '\n' ' ' | cut -c1-1400)"
+          echo "::warning::jniLibs: $(ls app/src/main/jniLibs/arm64-v8a | tr '\n' ' ' | cut -c1-900)"
+          echo "::warning::facade methods: $(javap -cp app/libs/decompiler.jar com.hexa.decompiler.DecompilerFacade | tr '\n' ';' | cut -c1-1200)"
 
-      - name: Dump registration + facade JCW (inspection)
+      # Stage 0b (continued): dump the generated runtime init sources so
+      # the hand-rolled Kotlin startup (DecompilerBridge.init replication
+      # of MonoPackageManager.LoadApplication) can be verified against
+      # ground truth. Single step: annotations are capped per step.
+      - name: Dump runtime init internals (inspection)
         run: |
           set -o pipefail
-          SRC=decompiler-app/obj/Release/net10.0-android/android/src
+          SRC=$(find decompiler-app/obj -type d -path '*android/src' | head -n 1)
           dumpf() { echo "::warning::$1 :: $(printf '%s' "$2" | sed 's/%/%25/g' | tr '\n' ';' | cut -c1-1400)"; }
-          dumpf "AppReg 1-60" "$(sed -n '1,60p' "$SRC/net/dot/android/ApplicationRegistration.java")"
-          dumpf "FacadeJCW" "$(cat "$SRC/com/hexa/decompiler/DecompilerFacade.java")"
-          dumpf "TypeManager 1-50" "$(sed -n '1,50p' "$SRC/mono/TypeManager.java")"
-          dumpf "PkgMgrRes" "$(grep -E 'assemblies|dependencies|String\[\]' "$SRC/mono/MonoPackageManager_Resources.java" | head -30)"
-          echo "::warning::runtime java classes: $(ls "$SRC/mono/android/runtime" 2>/dev/null | tr '\n' ' ')"
+          if [ -f "$SRC/mono/MonoPackageManager.java" ]; then
+            dumpf "MonoPackageManager 1-40" "$(sed -n '1,40p' "$SRC/mono/MonoPackageManager.java")"
+            dumpf "MonoPackageManager 41-80" "$(sed -n '41,80p' "$SRC/mono/MonoPackageManager.java")"
+          else
+            dumpf "MonoPackageManager generated locations" "$(find "$SRC" -iname 'MonoPackageManager*' | tr '\n' ' ')"
+          fi
+          dumpf "PkgMgrRes assemblies" "$(grep -E 'AssemblyNames|Dependencies' -A8 "$SRC/mono/MonoPackageManager_Resources.java" | head -24)"
+          PD="${DOTNET_ROOT:-$(dirname "$(readlink -f "$(which dotnet)")")}"
+          RT=$(find "$PD/packs" -name 'java_runtime_net6.jar' | head -n 1)
+          JI=$(find "$PD/packs" -name 'java-interop.jar' | head -n 1)
+          dumpf "RT mono classes" "$(jar tf "$RT" | grep -E '^mono/' | head -40 | tr '\n' ' ')"
+          dumpf "JI mono classes" "$(jar tf "$JI" | grep -E '^mono/' | head -40 | tr '\n' ' ')"
 
       # Debug stays one signed APK; release is signed with the committed
       # keystore (signing/hexa-release.p12) for update continuity.

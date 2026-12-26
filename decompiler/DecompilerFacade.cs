@@ -13,9 +13,11 @@ namespace Hexa.Decompiler;
 
 /// <summary>
 /// JNI-callable facade over the ILSpy decompiler engine. The [Register]
-/// name fixes the Java stub class name; Kotlin calls it reflectively
-/// (DecompilerBridge), so the exact generated stub shape is not a
-/// compile-time dependency of the app module.
+/// name fixes the Java stub class name; [Export] on the methods makes the
+/// .NET Android build generate real Java stub methods (plain C# methods
+/// would only register the type, not be callable from Java). Kotlin calls
+/// the stub reflectively (DecompilerBridge), so the exact generated shape
+/// is not a compile-time dependency of the app module.
 /// Only JNI-friendly signatures (string / string[]) are exposed.
 /// </summary>
 [Register("com/hexa/decompiler/DecompilerFacade")]
@@ -27,6 +29,7 @@ public sealed class DecompilerFacade : Java.Lang.Object
     /// Works for real managed assemblies and for il2cpp dummy DLLs alike —
     /// both are plain ECMA-335 metadata at this layer.
     /// </summary>
+    [Export]
     public string[] ListTypes(string dllPath)
     {
         using var stream = File.OpenRead(dllPath);
@@ -55,6 +58,7 @@ public sealed class DecompilerFacade : Java.Lang.Object
     /// Unresolvable references degrade to warnings in the output rather
     /// than failures (ThrowOnAssemblyResolveErrors = false).
     /// </summary>
+    [Export]
     public string DecompileType(string dllPath, string fullTypeName, string searchDir)
     {
         var settings = new DecompilerSettings

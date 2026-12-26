@@ -138,7 +138,14 @@ fun DecompileScreen(vm: MainViewModel) {
     }
 
     LaunchedEffect(Unit) {
-        engineReady = withContext(Dispatchers.IO) { DecompilerBridge.isAvailable() }
+        // Runtime init must happen before the facade class is touched: its
+        // static block registers with the .NET runtime. Failures surface as
+        // a Snackbar with the concrete reason.
+        val initError = runCatching { DecompilerBridge.init(context.applicationContext) }.exceptionOrNull()
+        engineReady = DecompilerBridge.isAvailable()
+        if (initError != null) {
+            snackbarHostState.showSnackbar(initError.message ?: "Decompiler runtime failed to start")
+        }
     }
 
     Scaffold(
