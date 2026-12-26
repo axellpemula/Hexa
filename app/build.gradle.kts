@@ -92,6 +92,11 @@ dependencies {
     implementation(libs.androidx.documentfile)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.topjohnwu.libsu.core)
+    // .NET decompiler library (Stage 0 spike): built in CI from decompiler/
+    // into app/libs/decompiler.aar. The bridge is reflection-based, so the
+    // module still compiles when the AAR is absent (local builds without
+    // the .NET SDK) and the feature simply reports itself unavailable.
+    implementation(files("libs/decompiler.aar"))
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

@@ -18,3 +18,8 @@ app/*.keystore
 
 # memdump helper executable, written into jniLibs by the CMake build
 app/src/main/jniLibs/*/libmemdump.so
+
+# .NET decompiler library outputs (the AAR is built in CI into app/libs/)
+decompiler/bin/
+decompiler/obj/
+app/libs/*.aar

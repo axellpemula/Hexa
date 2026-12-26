@@ -38,6 +38,40 @@ jobs:
           key: gradle-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties', '**/*.gradle.kts') }}
           restore-keys: gradle-${{ runner.os }}-
 
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Cache NuGet
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('decompiler/Hexa.Decompiler.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      # The .NET decompiler library is consumed by the app as a local AAR.
+      # It is built here (not committed) because it needs the .NET SDK +
+      # Android workload; the Kotlin bridge is reflection-based, so local
+      # Gradle builds without the AAR still compile. The unzip/jar listing
+      # below is the Stage 0 evidence of what the .NET build actually
+      # produced (native libs + generated Java stubs).
+      - name: Build .NET decompiler library (AAR)
+        run: |
+          set -o pipefail
+          dotnet workload install android
+          dotnet build decompiler/Hexa.Decompiler.csproj -c Release
+          AAR=$(find decompiler/bin -name '*.aar' | head -n 1)
+          echo "Built AAR: $AAR"
+          test -n "$AAR"
+          mkdir -p app/libs
+          cp "$AAR" app/libs/decompiler.aar
+          ls -la app/libs/
+          unzip -l app/libs/decompiler.aar | head -80
+          mkdir -p /tmp/aarx && unzip -o -q app/libs/decompiler.aar -d /tmp/aarx
+          echo "=== classes.jar ==="
+          jar tf /tmp/aarx/classes.jar | head -100
+
       # Debug stays one signed APK; release is signed with the committed
       # keystore (signing/hexa-release.p12) for update continuity.
       # Split into two Gradle invocations so the release tasks (lint/desugar)

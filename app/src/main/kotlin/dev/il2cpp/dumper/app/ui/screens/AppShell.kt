@@ -67,6 +67,7 @@ fun AppShell(vm: MainViewModel) {
                         is Screen.DiffResult -> DiffResultScreen(vm, screen.oldId, screen.newId)
                         is Screen.Doctor -> MetadataDoctorScreen(vm, screen.metaUri)
                         is Screen.ProcessList -> ProcessListScreen(vm)
+                        is Screen.Decompiler -> DecompileScreen(vm)
                     }
                 }
             }
@@ -102,6 +103,7 @@ private fun Screen.depth(): Int = when (this) {
     is Screen.Apps, is Screen.Settings -> 1
     is Screen.Running -> 1
     is Screen.ProcessList -> 1
+    is Screen.Decompiler -> 1
     is Screen.DumpDetail -> 2
     is Screen.DiffPicker -> 2
     is Screen.ClassBrowser, is Screen.Viewer, is Screen.DiffResult -> 3

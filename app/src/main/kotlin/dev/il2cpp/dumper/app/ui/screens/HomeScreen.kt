@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -108,6 +109,7 @@ fun HomeScreen(vm: MainViewModel) {
                     onDiff = { vm.navigate(Screen.DiffPicker) },
                     onDoctor = { vm.navigate(Screen.Doctor()) },
                     onProcessDump = { vm.navigate(Screen.ProcessList) },
+                    onDecompile = { vm.navigate(Screen.Decompiler) },
                 )
             }
             item {
@@ -131,7 +133,7 @@ fun HomeScreen(vm: MainViewModel) {
 }
 
 @Composable
-private fun HeroActions(onPickApk: () -> Unit, onPickFiles: () -> Unit, onApps: () -> Unit, onDiff: () -> Unit, onDoctor: () -> Unit, onProcessDump: () -> Unit) {
+private fun HeroActions(onPickApk: () -> Unit, onPickFiles: () -> Unit, onApps: () -> Unit, onDiff: () -> Unit, onDoctor: () -> Unit, onProcessDump: () -> Unit, onDecompile: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Card(
             onClick = onApps,
@@ -177,6 +179,26 @@ private fun HeroActions(onPickApk: () -> Unit, onPickFiles: () -> Unit, onApps: 
                 Column(Modifier.weight(1f)) {
                     Text("Dump a running process", style = MaterialTheme.typography.titleLarge)
                     Text("Root: reads decrypted metadata from live memory", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Card(
+            onClick = onDecompile,
+            shape = MaterialTheme.shapes.extraLarge,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(56.dp).clip(MaterialTheme.shapes.large)
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Rounded.Code, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(30.dp)) }
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Decompile a DLL", style = MaterialTheme.typography.titleLarge)
+                    Text("Experimental: .NET assemblies to C# (ILSpy engine)", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }

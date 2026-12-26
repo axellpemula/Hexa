@@ -38,6 +38,9 @@ sealed class Screen {
 
     /** Root process dump: pick a running app and dump its memory. */
     data object ProcessList : Screen()
+
+    /** .NET assembly browser: decompile a .dll to C# via the embedded ILSpy engine. */
+    data object Decompiler : Screen()
 }
 
 data class AppsUiState(
