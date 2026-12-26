@@ -15,7 +15,7 @@ enum class RootStatus {
 }
 
 /** A failure in the root process-dump flow, with a user-facing message. */
-class ProcessDumpException(message: String) : Exception(message)
+open class ProcessDumpException(message: String) : Exception(message)
 
 /** A root command exceeded its timeout; the wedged shell has already been dropped. */
 class SuTimeoutException(message: String) : ProcessDumpException(message)
