@@ -60,17 +60,27 @@ jobs:
         run: |
           set -o pipefail
           dotnet workload install android
-          dotnet build decompiler/Hexa.Decompiler.csproj -c Release
-          AAR=$(find decompiler/bin -name '*.aar' | head -n 1)
-          echo "Built AAR: $AAR"
-          test -n "$AAR"
+          if ! dotnet build decompiler/Hexa.Decompiler.csproj -c Release; then
+            echo "::error::dotnet build failed"
+            exit 1
+          fi
+          echo "::warning::bin tree: $(find decompiler/bin -type f 2>/dev/null | head -30 | tr '\n' ' ')"
+          AAR=$(find decompiler/bin -name '*.aar' 2>/dev/null | head -n 1)
+          if [ -z "$AAR" ]; then AAR=$(find decompiler -name '*.aar' 2>/dev/null | head -n 1); fi
+          echo "::warning::AAR=[$AAR]"
+          if [ -z "$AAR" ]; then
+            echo "::error::No .aar produced by dotnet build (see bin tree annotation)"
+            exit 1
+          fi
           mkdir -p app/libs
           cp "$AAR" app/libs/decompiler.aar
           ls -la app/libs/
           unzip -l app/libs/decompiler.aar | head -80
           mkdir -p /tmp/aarx && unzip -o -q app/libs/decompiler.aar -d /tmp/aarx
+          echo "=== extracted aar tree ==="
+          find /tmp/aarx -maxdepth 3 | head -60
           echo "=== classes.jar ==="
-          jar tf /tmp/aarx/classes.jar | head -100
+          jar tf /tmp/aarx/classes.jar 2>&1 | head -100 || echo "::warning::jar tf failed or classes.jar missing at AAR root"
 
       # Debug stays one signed APK; release is signed with the committed
       # keystore (signing/hexa-release.p12) for update continuity.
