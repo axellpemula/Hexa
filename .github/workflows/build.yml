@@ -101,10 +101,12 @@ jobs:
         run: |
           set -o pipefail
           dotnet workload install android
-          if ! dotnet build decompiler-app/Hexa.Decompiler.Host.csproj -c Release; then
-            echo "::error::dotnet host app build failed"
+          if ! dotnet build decompiler-app/Hexa.Decompiler.Host.csproj -c Release > /tmp/hostbuild.log 2>&1; then
+            echo "::error::host build errors: $(grep -E 'error [A-Z]+[0-9]+' /tmp/hostbuild.log | head -12 | sed 's/%/%25/g' | tr '\n' ';' | cut -c1-1400)"
+            echo "::error::host build tail: $(tail -5 /tmp/hostbuild.log | sed 's/%/%25/g' | tr '\n' ';' | cut -c1-900)"
             exit 1
           fi
+          tail -3 /tmp/hostbuild.log
           APK=$(find decompiler-app/bin -name '*.apk' | head -n 1)
           echo "::warning::APK=[$APK] size=$(stat -c%s "$APK" 2>/dev/null)"
           echo "::warning::apk files: $(unzip -l "$APK" | awk 'NR>3 {print $4}' | tr '\n' ' ' | cut -c1-1500)"
