@@ -93,6 +93,28 @@ jobs:
           JAR2=$(find /tmp/aarx -name '*.jar' | sed -n 2p)
           if [ -n "$JAR2" ]; then echo "::warning::jar2=[$JAR2] entries: $(jar tf "$JAR2" 2>/dev/null | head -40 | tr '\n' ' ' | cut -c1-900)"; fi
 
+      # Stage 0b: build a throwaway .NET Android *app* so the SDK runs its
+      # runtime-bearing pipeline (assembly store, runtime .so, JCWs). The
+      # outputs are inspected here (annotations) as ground truth for
+      # hand-assembling a host AAR consumable by the Kotlin/Gradle app.
+      - name: Build .NET host app (runtime outputs inspection)
+        run: |
+          set -o pipefail
+          dotnet workload install android
+          if ! dotnet build decompiler-app/Hexa.Decompiler.Host.csproj -c Release; then
+            echo "::error::dotnet host app build failed"
+            exit 1
+          fi
+          APK=$(find decompiler-app/bin -name '*.apk' | head -n 1)
+          echo "::warning::APK=[$APK] size=$(stat -c%s "$APK" 2>/dev/null)"
+          echo "::warning::apk files: $(unzip -l "$APK" | awk 'NR>3 {print $4}' | tr '\n' ' ' | cut -c1-1500)"
+          echo "::warning::java sources: $(find decompiler-app/obj -name '*.java' 2>/dev/null | head -40 | tr '\n' ' ' | cut -c1-1200)"
+          echo "::warning::jars: $(find decompiler-app -name '*.jar' 2>/dev/null | head -20 | tr '\n' ' ' | cut -c1-1200)"
+          echo "::warning::arm64 so: $(find decompiler-app/bin decompiler-app/obj -path '*arm64-v8a*' -name '*.so' 2>/dev/null | head -30 | tr '\n' ' ' | cut -c1-1200)"
+          for f in $(find decompiler-app/obj -name '*Provider*.java' -o -name 'MainApplication*.java' 2>/dev/null | head -5); do
+            echo "::warning::FILE $f :: $(grep -nE 'init|Runtime|loadAssembly|register' "$f" | head -30 | tr '\n' ';' | cut -c1-1300)"
+          done
+
       # Debug stays one signed APK; release is signed with the committed
       # keystore (signing/hexa-release.p12) for update continuity.
       # Split into two Gradle invocations so the release tasks (lint/desugar)

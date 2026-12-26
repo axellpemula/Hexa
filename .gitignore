@@ -22,4 +22,6 @@ app/src/main/jniLibs/*/libmemdump.so
 # .NET decompiler library outputs (the AAR is built in CI into app/libs/)
 decompiler/bin/
 decompiler/obj/
+decompiler-app/bin/
+decompiler-app/obj/
 app/libs/*.aar

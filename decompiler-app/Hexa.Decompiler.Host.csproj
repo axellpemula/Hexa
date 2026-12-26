@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-android</TargetFramework>
+    <SupportedOSPlatformVersion>26</SupportedOSPlatformVersion>
+    <AndroidApplication>true</AndroidApplication>
+    <ApplicationId>com.hexa.decompiler.host</ApplicationId>
+    <ApplicationTitle>Hexa Decompiler Host</ApplicationTitle>
+    <ApplicationVersion>1</ApplicationVersion>
+    <AssemblyName>Hexa.Decompiler.Host</AssemblyName>
+    <RootNamespace>Hexa.Decompiler.Host</RootNamespace>
+    <!-- Spike scope: arm64-v8a only (see decompiler project). -->
+    <AndroidSupportedAbis>arm64-v8a</AndroidSupportedAbis>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The facade library (Hexa.Decompiler) carries the ILSpy engine;
+         this app project exists only so the SDK runs its runtime-bearing
+         pipeline (assembly store, runtime .so files, Java callable
+         wrappers) whose outputs are hand-assembled into a host AAR for
+         the Kotlin/Gradle app. See dotnet/android#13787. -->
+    <ProjectReference Include="../decompiler/Hexa.Decompiler.csproj" />
+  </ItemGroup>
+
+</Project>
