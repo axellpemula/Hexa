@@ -74,6 +74,7 @@ fun DecompileScreen(vm: MainViewModel) {
     var types by remember { mutableStateOf<List<String>>(emptyList()) }
     var busy by remember { mutableStateOf<String?>(null) }
     var code by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var diagTail by remember { mutableStateOf<List<String>>(emptyList()) }
 
     suspend fun refreshDiag() {
         diagTail = withContext(Dispatchers.IO) {

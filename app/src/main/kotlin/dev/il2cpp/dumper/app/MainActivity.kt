@@ -8,6 +8,7 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.il2cpp.dumper.app.data.ThemeMode
+import dev.il2cpp.dumper.app.decompile.DecompilerBridge
 import dev.il2cpp.dumper.app.ui.MainViewModel
 import dev.il2cpp.dumper.app.ui.Screen
 import dev.il2cpp.dumper.app.ui.screens.AppShell

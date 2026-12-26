@@ -3,6 +3,7 @@ package dev.il2cpp.dumper.app.decompile
 import android.content.Context
 import java.io.File
 import java.lang.reflect.InvocationTargetException
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** A failure in the .NET decompiler bridge, with a user-facing message. */
 class DecompileException(message: String) : Exception(message)
