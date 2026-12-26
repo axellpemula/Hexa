@@ -111,6 +111,65 @@ object DecompilerBridge {
         null
     }
 
+    /**
+     * Installs (once) a default uncaught-exception handler that appends the
+     * full stack trace to the marker log before delegating to the previous
+     * handler. This is how Java-side crashes in the decompile flow become
+     * diagnosable after the fact — a native hard crash leaves no "crash:"
+     * line, which is itself the signal. Installed from MainActivity so it
+     * covers the whole app, not just this screen.
+     */
+    fun installCrashBreadcrumbs(context: Context) {
+        val appCtx = context.applicationContext
+        appContext = appCtx
+        if (!crashHandlerInstalled.compareAndSet(false, true)) return
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            try {
+                val sb = StringBuilder(
+                    "crash:${thread.name} ${error.javaClass.name}: ${error.message}\n"
+                )
+                error.stackTrace.take(18).forEach { frame -> sb.append("  at $frame\n") }
+                var cause = error.cause
+                var depth = 0
+                while (cause != null && depth++ < 3) {
+                    sb.append("caused by ${cause.javaClass.name}: ${cause.message}\n")
+                    cause.stackTrace.take(8).forEach { frame -> sb.append("  at $frame\n") }
+                    cause = cause.cause
+                }
+                File(appCtx.cacheDir, MARKER_FILE).appendText(sb.toString())
+            } catch (ignored: Throwable) {
+                // Never let diagnostics masking replace the real crash.
+            }
+            if (previous != null) {
+                previous.uncaughtException(thread, error)
+            } else {
+                Runtime.getRuntime().halt(1)
+            }
+        }
+    }
+
+    /** Appends one breadcrumb line (used by the decompile screen steps). */
+    fun logStep(context: Context, line: String) {
+        writeMarker(context.applicationContext, line)
+    }
+
+    /** Last [maxLines] non-blank marker lines, oldest first. */
+    fun markerTail(context: Context, maxLines: Int = 6): List<String> = try {
+        val file = File(context.applicationContext.cacheDir, MARKER_FILE)
+        if (!file.canRead()) {
+            emptyList()
+        } else {
+            file.readLines().filter { it.isNotBlank() }.takeLast(maxLines)
+        }
+    } catch (t: Throwable) {
+        emptyList()
+    }
+
+    private fun marker(line: String) {
+        appContext?.let { writeMarker(it, line) }
+    }
+
     /** True when the facade class from the embedded .NET library is present. */
     fun isAvailable(): Boolean = facadeClassOrNull() != null
 
