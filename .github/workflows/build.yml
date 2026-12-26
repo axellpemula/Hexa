@@ -111,9 +111,19 @@ jobs:
           echo "::warning::java sources: $(find decompiler-app/obj -name '*.java' 2>/dev/null | head -40 | tr '\n' ' ' | cut -c1-1200)"
           echo "::warning::jars: $(find decompiler-app -name '*.jar' 2>/dev/null | head -20 | tr '\n' ' ' | cut -c1-1200)"
           echo "::warning::arm64 so: $(find decompiler-app/bin decompiler-app/obj -path '*arm64-v8a*' -name '*.so' 2>/dev/null | head -30 | tr '\n' ' ' | cut -c1-1200)"
-          for f in $(find decompiler-app/obj -name '*Provider*.java' -o -name 'MainApplication*.java' 2>/dev/null | head -5); do
-            echo "::warning::FILE $f :: $(grep -nE 'init|Runtime|loadAssembly|register' "$f" | head -30 | tr '\n' ';' | cut -c1-1300)"
-          done
+          echo "::warning::apk files tail: $(unzip -l "$APK" | awk 'NR>3 {print $4}' | tr '\n' ' ' | tail -c 1400)"
+          PD="${DOTNET_ROOT:-$(dirname "$(readlink -f "$(which dotnet)")")}"
+          echo "::warning::packs=$PD jars: $(find "$PD/packs" -name '*.jar' 2>/dev/null | head -15 | tr '\n' ' ' | cut -c1-1100)"
+          SRC=decompiler-app/obj/Release/net10.0-android/android/src
+          dumpf() { echo "::warning::$1 :: $(printf '%s' "$2" | sed 's/%/%25/g' | tr '\n' ';' | cut -c1-1400)"; }
+          dumpf "Provider 1-45" "$(sed -n '1,45p' "$SRC/mono/MonoRuntimeProvider.java")"
+          dumpf "Provider 46-90" "$(sed -n '46,90p' "$SRC/mono/MonoRuntimeProvider.java")"
+          dumpf "Provider 91-180" "$(sed -n '91,180p' "$SRC/mono/MonoRuntimeProvider.java")"
+          dumpf "AppReg 1-60" "$(sed -n '1,60p' "$SRC/net/dot/android/ApplicationRegistration.java")"
+          dumpf "FacadeJCW" "$(cat "$SRC/com/hexa/decompiler/DecompilerFacade.java")"
+          dumpf "TypeManager 1-50" "$(sed -n '1,50p' "$SRC/mono/TypeManager.java")"
+          dumpf "PkgMgrRes" "$(grep -E 'assemblies|dependencies|String\[\]' "$SRC/mono/MonoPackageManager_Resources.java" | head -30)"
+          echo "::warning::runtime java classes: $(ls "$SRC/mono/android/runtime" 2>/dev/null | tr '\n' ' ')"
 
       # Debug stays one signed APK; release is signed with the committed
       # keystore (signing/hexa-release.p12) for update continuity.
