@@ -223,7 +223,7 @@ fun ProcessListScreen(vm: MainViewModel) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.height(16.dp))
-                        Button(onClick = { loadProcesses() }) { Text("Retry") }
+                        Button(onClick = { checkRootAndLoad() }) { Text("Retry") }
                     }
                 }
                 processes.isEmpty() -> {

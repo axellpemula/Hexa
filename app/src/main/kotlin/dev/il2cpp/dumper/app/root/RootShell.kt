@@ -74,8 +74,16 @@ object RootShell {
      *    so the UI can surface an error instead of spinning indefinitely.
      */
     fun suExec(command: String, timeoutMs: Long = DEFAULT_TIMEOUT_MS): SuResult {
-        val s = shell?.takeIf { it.isAlive }
-            ?: throw ProcessDumpException("Root shell is not available. Grant Hexa root access and try again.")
+        val s = shell?.takeIf { it.isRoot && it.isAlive } ?: run {
+            // No usable root shell (never built, wedged and dropped after a
+            // timeout, or a leftover non-root fallback): rebuild it here so
+            // callers don't fail forever until the UI re-runs its root check.
+            if (ensureRoot() != RootStatus.GRANTED) {
+                throw ProcessDumpException("Root shell is not available. Grant Hexa root access and try again.")
+            }
+            shell?.takeIf { it.isRoot && it.isAlive }
+                ?: throw ProcessDumpException("Root shell is not available. Grant Hexa root access and try again.")
+        }
         val out = ArrayList<String>()
         val err = ArrayList<String>()
         val future = s.newJob().to(out, err).add(command).enqueue()

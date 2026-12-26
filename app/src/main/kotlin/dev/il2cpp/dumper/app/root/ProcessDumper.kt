@@ -36,27 +36,74 @@ class ProcessDumper(private val context: Context, private val apps: InstalledApp
 
     /**
      * Main processes of installed apps that are currently running, matched
-     * against PackageManager labels. PIDs come from a shell glob, then each
-     * `/proc/<pid>/cmdline` is read in small batches (`head -c 512` — the
-     * package name sits at the front) to avoid `ps` name truncation
-     * (15-char comm) mismatches. Every batch runs under a hard timeout: if
-     * one batch wedges (a process whose cmdline read blocks in the kernel),
-     * the shell is rebuilt and only that batch is skipped instead of the
-     * whole listing hanging forever.
+     * against PackageManager labels. Two strategies are tried in order:
+     *
+     *  1. `ps -A -o PID,ARGS` — a single simple command. ARGS is the full
+     *     cmdline (unlike NAME/comm, truncated to 15 chars), so its first
+     *     token is the package name.
+     *  2. `/proc` scan — PIDs from a shell glob, then each
+     *     `/proc/<pid>/cmdline` in small `head -c 512` batches under a hard
+     *     timeout (a batch whose read wedges is skipped after the shell is
+     *     rebuilt).
+     *
+     * If neither strategy matches anything, a [ProcessDumpException]
+     * summarising what each strategy saw is thrown so the UI can show the
+     * concrete failure instead of an empty list.
      */
     fun listRunningProcesses(): List<RunningProcess> {
         val installed = apps.list(includeSystem = true).associateBy({ it.packageName }, { it.label })
         if (installed.isEmpty()) return emptyList()
 
+        val attempts = ArrayList<String>()
+
+        var viaPs: Map<String, RunningProcess> = emptyMap()
+        try {
+            viaPs = listViaPs(installed)
+        } catch (e: Exception) {
+            attempts += "ps: ${e.message ?: e.javaClass.simpleName}"
+        }
+        if (viaPs.isNotEmpty()) return viaPs.values.sortedBy { it.label.lowercase() }
+        if (attempts.none { it.startsWith("ps:") }) attempts += "ps: 0 matches"
+
+        var viaProc: Map<String, RunningProcess> = emptyMap()
+        try {
+            viaProc = listViaProc(installed)
+        } catch (e: Exception) {
+            attempts += "proc: ${e.message ?: e.javaClass.simpleName}"
+        }
+        if (viaProc.isNotEmpty()) return viaProc.values.sortedBy { it.label.lowercase() }
+        if (attempts.none { it.startsWith("proc:") }) attempts += "proc: 0 matches"
+
+        throw ProcessDumpException("No running apps matched. ${attempts.joinToString("; ")}")
+    }
+
+    private fun listViaPs(installed: Map<String, String>): Map<String, RunningProcess> {
+        val res = RootShell.suExec("ps -A -o PID,ARGS", timeoutMs = 15_000L)
+        if (res.code != 0) {
+            val detail = res.err.firstOrNull()?.trim().orEmpty()
+            throw ProcessDumpException("ps exited ${res.code}" + if (detail.isEmpty()) "" else ": $detail")
+        }
+        val byPackage = HashMap<String, RunningProcess>()
+        for (raw in res.out) {
+            val line = raw.trim()
+            if (line.isEmpty() || line.startsWith("PID")) continue
+            val sp = line.indexOfFirst { it.isWhitespace() }
+            if (sp < 0) continue
+            val pid = line.substring(0, sp).toIntOrNull() ?: continue
+            val token = line.substring(sp + 1).trim().substringBefore(' ').trim()
+            consider(byPackage, installed, pid, token)
+        }
+        return byPackage
+    }
+
+    private fun listViaProc(installed: Map<String, String>): Map<String, RunningProcess> {
         val pidResult = RootShell.suExec("echo /proc/[0-9]*", timeoutMs = 10_000L)
         if (pidResult.code != 0) {
-            throw ProcessDumpException("Could not list /proc (exit ${pidResult.code})")
+            throw ProcessDumpException("listing /proc exited ${pidResult.code}")
         }
         val pids = pidResult.out.joinToString(" ")
             .split(Regex("\\s+"))
             .mapNotNull { it.removePrefix("/proc/").toIntOrNull() }
-        if (pids.isEmpty()) return emptyList()
-
         val byPackage = HashMap<String, RunningProcess>()
         for (chunk in pids.chunked(BATCH_SIZE)) {
             val ids = chunk.joinToString(" ")
@@ -68,7 +115,7 @@ class ProcessDumper(private val context: Context, private val apps: InstalledApp
                 continue
             }
             if (res.code != 0) {
-                throw ProcessDumpException("Reading the process list failed (exit ${res.code})")
+                throw ProcessDumpException("reading cmdlines exited ${res.code}")
             }
             for (line in res.out) {
                 // "<pid>=<cmdline with NUL separators>"
@@ -77,17 +124,27 @@ class ProcessDumper(private val context: Context, private val apps: InstalledApp
                 val pid = line.substring(0, eq).toIntOrNull() ?: continue
                 val token = line.substring(eq + 1)
                     .split('\u0000').first().substringBefore(' ').trim()
-                // Main processes only: skip native binaries (path-like cmdline) and
-                // ":sub" processes (the game logic lives in the main process).
-                if (token.isEmpty() || token.startsWith("/") || ':' in token) continue
-                val label = installed[token] ?: continue
-                val existing = byPackage[token]
-                if (existing == null || pid < existing.pid) {
-                    byPackage[token] = RunningProcess(pid, token, label)
-                }
+                consider(byPackage, installed, pid, token)
             }
         }
-        return byPackage.values.sortedBy { it.label.lowercase() }
+        return byPackage
+    }
+
+    /** Keeps the lowest PID per package; main processes only (see token filters). */
+    private fun consider(
+        byPackage: MutableMap<String, RunningProcess>,
+        installed: Map<String, String>,
+        pid: Int,
+        token: String,
+    ) {
+        // Skip native binaries (path-like cmdline) and ":sub" processes
+        // (the game logic lives in the main process).
+        if (token.isEmpty() || token.startsWith("/") || ':' in token) return
+        val label = installed[token] ?: return
+        val existing = byPackage[token]
+        if (existing == null || pid < existing.pid) {
+            byPackage[token] = RunningProcess(pid, token, label)
+        }
     }
 
     /**
